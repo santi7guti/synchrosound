@@ -1,11 +1,12 @@
-/* SynchroSound — la app. FASE 2, ETAPA 1: en Spotify solo puede AÑADIR canciones a las playlists propias
-   «NS - …» y «OG - …» del mapa, las que el usuario marca y confirma, y después de guardar una copia.
-   No quita, no reordena, no reemplaza, no crea, y no toca los likes. Todo lo demás sigue siendo lectura.
+/* SynchroSound — la app. En Spotify solo puede, con lo que el usuario marca y confirma y después de guardar una
+   copia: añadir canciones a las playlists propias «NS - …» y «OG - …» del mapa (botón A) y a «Sound All», «Sound
+   Down» y «Sound Try» (botón B); quitar de esas tres lo que la app tiene apuntado; y ordenarlas (la misma lista en
+   otro orden). No crea, no toca otras playlists y no toca los likes. Todo lo demás es lectura.
    Web estática, sin servidor. Habla solo con Spotify y Dropbox (PKCE, sin secretos). */
 (function () {
   'use strict';
 
-  const VERSION = '0.7.0';
+  const VERSION = '0.7.1';
   const C = window.SSCore;
 
   const CFG = {
@@ -459,12 +460,15 @@
        C.puertaQuita(): DELETE /playlists/{id}/items, solo en «Sound All», «Sound Down» o «Sound Try», solo con las
          canciones confirmadas para quitar de esa playlist (quitar). A esta puerta solo se llega con un pase de
          quitar; cualquier otro DELETE va a la de añadir, que lo rechaza.
-     Lo que se envía (método, ruta y canciones) es lo que devuelve la puerta, no lo que traiga quien llama; y al
-     aprobar, la puerta tacha esas canciones: no vuelven a salir. Nunca PUT. El resto se corta antes de llegar a la red.
+       C.puertaOrden() (v0.7.1): PUT /playlists/{id}/items, solo en esas tres, solo si se marcó ordenarla y solo con
+         la MISMA lista de canciones que tiene ahora, en otro orden (ordenar). Solo se llega con un pase de ordenar;
+         cualquier otro PUT va a la de añadir, que lo rechaza.
+     Lo que se envía (método, ruta, canciones y posición) es lo que devuelve la puerta, no lo que traiga quien llama;
+     y al aprobar, la puerta lo tacha: no vuelve a salir. El resto se corta antes de llegar a la red.
      Una escritura nunca se reintenta sola: si falla, o si no se sabe si llegó, quien la pidió relee y compara. */
   async function spotify(metodo, ruta, opts) {
     const escribe = metodo !== 'GET';
-    let destino = ruta, lote = null, quita = false;
+    let destino = ruta, lote = null, quita = false, ordena = false, pos;
     if (escribe) {
       const p = pase;
       pase = null; // el pase se gasta siempre, salga o no
@@ -473,8 +477,12 @@
         const pl = S.lib ? S.lib.playlists.find(x => x.id === p.id) : null, ps = papelesDe(p.id);
         g = C.puertaQuita({ metodo, ruta, cuerpo: opts && opts.cuerpo, pase: p, permiso, ahora: Date.now(), leida: opts && opts.leida, concedido: tieneEscritura(),
           playlist: pl ? { nombre: pl.nombre, propia: pl.propia } : null, papel: ps[0], papeles: ps.length, enfria: enfriando(p.id, permiso ? permiso.desde : 0) });
+      } else if (metodo === 'PUT' && p && p.ordena === true) {
+        const pl = S.lib ? S.lib.playlists.find(x => x.id === p.id) : null, ps = papelesDe(p.id);
+        g = C.puertaOrden({ metodo, ruta, cuerpo: opts && opts.cuerpo, pase: p, permiso, ahora: Date.now(), leida: opts && opts.leida, concedido: tieneEscritura(), actual: opts && opts.actual,
+          playlist: pl ? { nombre: pl.nombre, propia: pl.propia } : null, papel: ps[0], papeles: ps.length, enfria: enfriando(p.id, permiso ? permiso.desde : 0) });
       } else g = C.puerta({ metodo, ruta, cuerpo: opts && opts.cuerpo, pase: p, permiso, ahora: Date.now(), leida: opts && opts.leida, concedido: tieneEscritura(), destino: destinoValido });
-      quita = g.quita === true;
+      quita = g.quita === true; ordena = g.ordena === true; pos = g.pos;
       if (g.no || !g.ruta || !Array.isArray(g.uris)) {
         S.cont.spBloqueadas++;
         throw new Error('Bloqueado: esta versión no envía esa escritura a Spotify (' + metodo + ' ' + String(ruta).split('?')[0] + '): ' + (g.no || 'la puerta no la ha aprobado') + '.');
@@ -492,7 +500,7 @@
       spUltima = Date.now();
       const tok = await token('sp');
       // cache 'no-store': ni una lectura ni una escritura salen de la caché del navegador ni se guardan en ella.
-      const ini = { method: !escribe ? 'GET' : quita ? 'DELETE' : 'POST', headers: { Authorization: 'Bearer ' + tok }, cache: 'no-store' };
+      const ini = { method: !escribe ? 'GET' : quita ? 'DELETE' : ordena ? 'PUT' : 'POST', headers: { Authorization: 'Bearer ' + tok }, cache: 'no-store' };
       // Una petición que no responde no se queda colgada para siempre: a los 30 s se corta (y si era una escritura,
       // se trata como «no se sabe si llegó»: no se repite, se relee).
       const corta = typeof AbortController === 'function' ? new AbortController() : null;
@@ -502,7 +510,7 @@
         // (el equipo se suspendió, por ejemplo), la lectura previa ya no es «de ahora mismo» y la escritura no sale.
         if (!(Date.now() - opts.leida < FRESCA_ESCR)) throw new Error('No enviada: ha pasado demasiado tiempo desde que se releyó la playlist.');
         ini.headers['Content-Type'] = 'application/json';
-        ini.body = JSON.stringify(quita ? { items: lote.map(u => ({ uri: u })) } : { uris: lote });
+        ini.body = JSON.stringify(quita ? { items: lote.map(u => ({ uri: u })) } : pos !== undefined ? { uris: lote, position: pos } : { uris: lote });
         S.cont.spEscr++; cuentaPeticion(); // se cuenta al enviarla: aunque falle la red, puede haber llegado
       }
       let r;
@@ -511,7 +519,7 @@
       catch (e) {
         clearTimeout(reloj);
         if (escribe) {
-          const err = new Error('Se cortó la conexión con Spotify al enviar la ' + (quita ? 'petición de quitar' : 'escritura'));
+          const err = new Error('Se cortó la conexión con Spotify al enviar la ' + (quita ? 'petición de quitar' : ordena ? 'petición de ordenar' : 'escritura'));
           err.servicio = 'Spotify'; err.incierta = true;
           throw err;
         }
@@ -1387,7 +1395,7 @@
     // Cada favorito va a Sound All y, además, a Sound Down si está descargado (o lo estuvo: nunca vuelve de Down a Try) o a Sound Try si no.
     const unicas = L.fav.map(f => ({ rb: C.descRb(C.sxPista(f)), sx: { id: f[0], texto: f[1], baj: baj.has(f[0]), sinPublicar: f[3] === 2 },
       destinos: [dest('all'), dest(C.sxDestino(baj.has(f[0]), reg[f[0]]))] }));
-    const sim = { fecha: Date.now(), lista: S.sx.ruta, listaT: L.t, lib: S.lib.leida, unicas, hechas: 0, incompleta: true,
+    const sim = { fecha: Date.now(), lista: S.sx.ruta, listaT: L.t, lib: S.lib.leida, unicas, hechas: 0, incompleta: true, dow: Array.isArray(L.dow) ? L.dow.slice() : [],
       pls: { all: pls.all ? pls.all.id : null, down: pls.down ? pls.down.id : null, try: pls.try ? pls.try.id : null } };
     migraClaves(sim.unicas);
     S.simB = sim;
@@ -1440,7 +1448,7 @@
       return { id: u.sx.id, dest: u.destinos[1].clave, uris, rech: (dec && dec.no) || [] };
     });
     sim.quitarVale = sxValeQuitar() && S.sx.ruta === sim.lista;
-    const P = sim.planB = C.sxPlan({ favs, reg, cont, quitar: sim.quitarVale });
+    const P = sim.planB = C.sxPlan({ favs, reg, cont, quitar: sim.quitarVale, dow: sim.dow || [] });
     const porId = new Map(sim.unicas.map(u => [String(u.sx.id), u]));
     SOUNDEO.forEach(([k]) => P[k].mano.forEach(m => m.sx.forEach(id => {
       const u = porId.get(String(id)), d = u && u.destinos.find(x => x.clave === k);
@@ -1549,6 +1557,7 @@
   const txtErr = e => String((e && e.message) || e).slice(0, 300);
   const visib = v => (v === true ? 'pública' : v === false ? 'privada' : 'no se sabe si es pública');
   const nPlaylists = n => n + (n === 1 ? ' playlist' : ' playlists');
+  const yLista = l => { l = l.filter(Boolean); return l.length > 1 ? l.slice(0, -1).join(', ') + ' y ' + l[l.length - 1] : l.join(''); }; // «a, b y c»
 
   /* La lista de lo que se añadiría, playlist por playlist, sacada de la simulación (sin red). Una fila por cada
      playlist de rekordbox del mapa: {clave, id, nombre, publica, tiene, antes, uris, lineas, bloqueo, nada}.
@@ -1620,7 +1629,8 @@
     const porId = new Map(sim.unicas.map(u => [String(u.sx.id), u]));
     return SOUNDEO.map(([k, nombreSx]) => {
       const p = pls[k];
-      const f = { clave: k, nombreSx, id: p ? p.id : null, nombre: p ? p.nombre : '', publica: p ? p.publica : null, tiene: 0, antes: [], uris: [], lineas: [], quita: [], lineasQ: [], bloqueo: '', nada: false };
+      const f = { clave: k, nombreSx, id: p ? p.id : null, nombre: p ? p.nombre : '', publica: p ? p.publica : null, tiene: 0, antes: [], uris: [], lineas: [], quita: [], lineasQ: [], bloqueo: '', nada: false,
+        orden: { cambia: false, fuera: 0, grande: false, raras: 0, vieja: false, puede: false } };
       if (!p) { f.bloqueo = 'no tiene pareja en Spotify: crea allí una playlist vacía que se llame «' + nombreSx + '» y simula otra vez.'; return f; }
       if (p.id !== sim.pls[k]) { f.bloqueo = 'el mapa ha cambiado desde la simulación: simula otra vez.'; return f; }
       const no = destinoSx(p.id);
@@ -1644,7 +1654,8 @@
         f.quita.push(q.uri);
         f.lineasQ.push({ uri: q.uri, sp: it && it.t ? lineaSp(it.t) : q.uri, fav, motivo: q.motivo, trasDown: !!q.trasDown, enDown: q.enDown || [], puesta });
       });
-      if (!f.uris.length && !f.quita.length) { f.nada = true; f.bloqueo = 'no hay nada que añadir ni que quitar.'; }
+      f.orden = Object.assign({}, P[k].orden || {});
+      if (!f.uris.length && !f.quita.length && !f.orden.puede) { f.nada = true; f.bloqueo = 'no hay nada que añadir ni que quitar.'; }
       else if (enfriando(f.id)) f.bloqueo = enfriando(f.id) + '.';
       return f;
     });
@@ -1655,24 +1666,38 @@
     return plan.filas.filter(f => !f.bloqueo).map(f => {
       const anade = plan.marcadas[f.clave] === true && f.uris.length > 0;
       const lq = f.lineasQ.filter(l => plan.quitar[claveQ(f, l.uri)] === true);
-      return Object.assign({}, f, { uris: anade ? f.uris : [], lineas: anade ? f.lineas : [], quita: lq.map(l => l.uri), lineasQ: lq, todasUris: f.uris, todasQuita: f.quita });
-    }).filter(f => f.uris.length || f.quita.length);
+      const ordena = !!(plan.ordenar && plan.ordenar[f.clave] === true && f.orden && f.orden.puede);
+      return Object.assign({}, f, { uris: anade ? f.uris : [], lineas: anade ? f.lineas : [], quita: lq.map(l => l.uri), lineasQ: lq, todasUris: f.uris, todasQuita: f.quita, ordena });
+    }).filter(f => f.uris.length || f.quita.length || f.ordena);
   }
   function preparaSincB() {
     const no = porQueNoSinc(true);
     if (no) { aviso(no, 'error'); return; }
     replanB(S.simB);
-    S.planB = { t: Date.now(), sim: S.simB.fecha, filas: planDeB(S.simB), marcadas: {}, quitar: {} }; // nada marcado de entrada
+    S.planB = { t: Date.now(), sim: S.simB.fecha, filas: planDeB(S.simB), marcadas: {}, quitar: {}, ordenar: {} }; // nada marcado de entrada
     S.planBVer = null;
     pinta();
   }
   // Cuánto gasta: por cada playlist, releerla antes, un envío por lote y releerla tras cada lote (50 canciones por lectura).
   const pagsDe = n => Math.max(1, Math.ceil(n / 50));
-  function gastoDe(filas) {
+  /* Botón B (v0.7.1): en qué trozos sale lo que se añade a una playlist. Cada grupo de canciones nuevas, en su sitio
+     (C.sxColoca: lo más nuevo arriba), de 100 en 100, sobre la playlist como la vio la simulación y, si se marcó
+     ordenarla, ya ordenada (C.sxOrdena). Lo usan la sincronización y la cuenta de lo que gasta. */
+  function trozosB(f, sim) {
+    const rango = (sim && sim.planB && sim.planB[f.clave] && sim.planB[f.clave].rango) || new Map();
+    const base = f.ordena ? C.sxOrdena(f.antes, rango) : f.antes, trozos = [];
+    C.sxColoca(base, f.uris, rango).grupos.forEach(g => { for (let j = 0; j < g.uris.length; j += MAX_LOTE) trozos.push({ pos: g.pos + j, uris: g.uris.slice(j, j + MAX_LOTE) }); });
+    return { rango, base, trozos };
+  }
+  function gastoDe(filas, simB) {
     let escr = 0, lect = 0;
     filas.forEach(f => {
       lect += pagsDe(f.tiene);
-      for (let k = 0; k < f.uris.length; k += MAX_LOTE) { escr++; lect += pagsDe(f.tiene + Math.min(f.uris.length, k + MAX_LOTE)); }
+      if (f.ordena) { escr++; lect += pagsDe(f.tiene); } // ordenar: una petición y releerla
+      // añadir: en A, al final y de 100 en 100; en B, cada grupo en su sitio (trozosB), también de 100 en 100
+      const tr = simB ? trozosB(f, simB).trozos : null, nT = tr ? tr.length : Math.ceil(f.uris.length / MAX_LOTE);
+      let van = 0;
+      for (let k = 0; k < nT; k++) { escr++; van += tr ? tr[k].uris.length : Math.min(MAX_LOTE, f.uris.length - k * MAX_LOTE); lect += pagsDe(f.tiene + van); }
       const q = (f.quita || []).length;
       for (let k = 0; k < q; k += MAX_LOTE) { escr++; lect += pagsDe(f.tiene + f.uris.length); }
       // de Sound Try, por descarga, solo sale lo que esté en Sound Down: si Down no va marcada, se lee aparte
@@ -1692,7 +1717,7 @@
         playlists: marcadas.map(f => {
           const p = S.lib.playlists.find(x => x.id === f.id);
           return { id: p.id, uri: 'spotify:playlist:' + p.id, nombre: p.nombre, publica: p.publica, snapshot_id: p.snapshot, soundeo: f.nombreSx,
-            canciones: p.items.map(pistaCopia), se_van_a_anadir: f.lineas.map(l => ({ uri: l.uri, cancion: l.sp, favorito: l.rb })),
+            se_va_a_ordenar: !!f.ordena, canciones: p.items.map(pistaCopia), se_van_a_anadir: f.lineas.map(l => ({ uri: l.uri, cancion: l.sp, favorito: l.rb })),
             se_van_a_quitar: f.lineasQ.map(l => ({ uri: l.uri, cancion: l.sp, favorito: l.fav, motivo: MOTIVO_Q[l.motivo] || l.motivo, la_anadio_la_app: !!l.puesta })) };
         }),
         // el registro de la app tal como estaba: qué canción tenía apuntada de cada favorito en cada playlist
@@ -1728,7 +1753,8 @@
         const r = res.pls[i];
         return { id: f.id, uri: 'spotify:playlist:' + f.id, nombre: f.nombre, rekordbox: res.b ? undefined : f.clave, soundeo: res.b ? f.nombreSx : undefined, estado: r.estado,
           canciones_antes: r.antes, canciones_despues: r.despues,
-          lotes: r.lotes.map(L => ({ quitar: L.quita || undefined, canciones: L.n, enviado: L.enviada, respuesta: L.estado, error: L.error || undefined, no_se_sabe_si_llego: L.incierta || undefined, cuadra_al_releer: L.cuadra })),
+          ordenada: res.b && r.ordenar ? !!r.ordenada : undefined,
+          lotes: r.lotes.map(L => ({ quitar: L.quita || undefined, ordenar: L.ordena || undefined, canciones: L.n, enviado: L.enviada, respuesta: L.estado, error: L.error || undefined, no_se_sabe_si_llego: L.incierta || undefined, cuadra_al_releer: L.cuadra })),
           anadidas: reg[i].anadidas.map(u => linea(f, u)),
           enviadas_sin_comprobar: reg[i].sinComprobar.map(u => linea(f, u)),
           enviadas_que_no_se_ven_al_releer: reg[i].noEstan.map(u => linea(f, u)),
@@ -1804,8 +1830,19 @@
       if (!g || g.bloqueo || g.id !== f.id || !mismas(g.uris, f.todasUris || f.uris) || !mismas(g.antes, f.antes) || (esB && (!mismas(g.quita, f.todasQuita) || motivos({ lineasQ: lq }) !== motivos(f)))) {
         throw new Error('Lo que se ' + (esB ? 'haría en' : 'añadiría a') + ' «' + f.nombre + '» ha cambiado desde que se preparó la sincronización: prepárala otra vez.' + NADA);
       }
+      if (esB && f.ordena && !(g.orden && g.orden.puede)) throw new Error('Lo que se haría en «' + f.nombre + '» ha cambiado desde que se preparó la sincronización: prepárala otra vez.' + NADA);
     }
     if (new Set(marcadas.map(f => f.id)).size !== marcadas.length) throw new Error('Dos de las playlists marcadas son la misma en Spotify.' + NADA);
+    /* v0.7.1. Dónde va cada canción: en B, en su sitio de la playlist (C.sxColoca: lo más nuevo arriba), y antes, si
+       se marcó, la playlist se pone en su orden (C.sxOrdena); en A, todo al final, como siempre. Se calcula sobre la
+       playlist que vio la simulación, que es la que tiene que encontrarse al releerla justo antes de escribir. */
+    marcadas.forEach(f => {
+      f.trozos = [];
+      if (!esB) { for (let k = 0; k < f.uris.length; k += MAX_LOTE) f.trozos.push({ pos: Infinity, uris: f.uris.slice(k, k + MAX_LOTE) }); return; }
+      const tb = trozosB(f, SIM);
+      f.rango = tb.rango; f.trozos = tb.trozos;
+      f.ordenaYa = !!f.ordena && !mismas(tb.base, f.antes);
+    });
 
     /* 1) La copia. Si no se guarda, de aquí no se pasa.
        La copia previa es además el TESTIGO de que aquí se va a sincronizar: su nombre lleva el dispositivo y la
@@ -1862,9 +1899,9 @@
 
     const res = { t: Date.now(), v: VERSION, xml: esB ? '' : S.xml.fecha, copia: copia.name, completa, registro: '', errorRegistro: '', fin: '',
       pls: marcadas.map(f => ({ clave: f.clave, id: f.id, nombre: f.nombre, publica: f.publica, pedidas: f.uris.length, antes: null, despues: null, anadidas: 0, estado: 'pendiente', detalle: '', lotes: [] })) };
-    if (esB) { res.b = true; res.pls.forEach((r, i) => { r.quitar = marcadas[i].quita.length; r.quitadas = 0; r.sinDown = 0; }); }
+    if (esB) { res.b = true; res.pls.forEach((r, i) => { r.quitar = marcadas[i].quita.length; r.quitadas = 0; r.sinDown = 0; r.ordenar = !!marcadas[i].ordenaYa; r.ordenada = false; }); }
     const reg = marcadas.map(() => ({ anadidas: [], sinComprobar: [], noEstan: [], quitadas: [], siguen: [] }));
-    const total = marcadas.reduce((n, f) => n + f.uris.length + (esB ? f.quita.length : 0), 0);
+    const total = marcadas.reduce((n, f) => n + f.uris.length + (esB ? f.quita.length + (f.ordenaYa ? 1 : 0) : 0), 0);
     // Cómo quedó cada playlist la última vez que se leyó de Spotify en esta sincronización (para Sound Down y para el registro de B).
     const leidasAhora = new Map();
     const leeDown = async () => {
@@ -1883,10 +1920,13 @@
     let vuelo = null; // el lote que está entre «enviado» y «comprobado»: si algo se rompe ahí, queda dicho
     // 2) El permiso: exactamente lo confirmado, y solo mientras dura esta ejecución.
     permiso = { desde: Date.now(), hasta: t0 + VALE_PERMISO, copia: copia.path_display || copia.name, pls: new Map(marcadas.map(f => [f.id, new Set(f.uris)])),
-      lotes: marcadas.reduce((n, f) => n + lotesDe(f.uris.length), 0), b: !!esB };
+      lotes: marcadas.reduce((n, f) => n + f.trozos.length, 0), b: !!esB };
     if (esB) { // lo confirmado para quitar, playlist por playlist: la puerta de quitar no deja salir nada más
       permiso.quita = new Map(marcadas.filter(f => f.quita.length).map(f => [f.id, new Set(f.quita)]));
       permiso.lotesQ = marcadas.reduce((n, f) => n + lotesDe(f.quita.length), 0);
+      // y las que se marcaron para ordenar (y no estaban ya en su orden): una petición cada una
+      permiso.ordena = new Set(marcadas.filter(f => f.ordenaYa).map(f => f.id));
+      permiso.lotesO = permiso.ordena.size;
     }
     try {
       for (let i = 0; i < marcadas.length; i++) {
@@ -1913,10 +1953,70 @@
           ponEnLib(f.id, items, ''); libSucia = true;
           continue;
         }
-        const falta = f.uris.filter(u => prev.indexOf(u) < 0);
-        for (let k = 0; k < falta.length; k += MAX_LOTE) {
+        // 3b) Ordenar (botón B, si se marcó): la misma lista en su orden, en una sola petición, antes de añadir y de quitar.
+        if (f.ordenaYa) {
+          const puesta = C.sxOrdena(prev, f.rango);
+          if (mismas(puesta, prev)) r.ordenada = true; // ya está en su orden: no hace falta enviar nada
+          else {
+            const L = { n: prev.length, ordena: true, enviada: false, estado: null, sello: false, error: '', incierta: false, corte: false, relecturas: 0, cuadra: null, estan: null, repes: 0, errorComp: '' };
+            r.lotes.push(L);
+            prog('Ordenando «' + f.nombre + '»…', hechas, total);
+            const n0 = S.cont.spEscr;
+            let snap = '';
+            r.estado = 'enviando'; marcaReleer(f.id, true); apunta();
+            vuelo = { r, L, G: { sinComprobar: [] }, lote: [] }; // ordenar no cambia qué canciones hay: el registro de B no se toca
+            pase = { id: f.id, uris: puesta, ordena: true }; // un solo uso: la puerta de ordenar lo gasta
+            try {
+              const w = await spotify('PUT', '/playlists/' + f.id + '/items', { cuerpo: { uris: puesta }, leida, actual: prev });
+              L.estado = w.estado; snap = String((w.cuerpo && w.cuerpo.snapshot_id) || ''); L.sello = !!snap;
+            } catch (e) {
+              L.estado = e.status || null; L.error = txtErr(e); L.incierta = !!e.incierta; L.corte = !!e.corte;
+            } finally { pase = null; }
+            L.enviada = S.cont.spEscr > n0;
+            if (!L.enviada) { vuelo = null; marcaReleer(f.id, false); r.estado = 'noenviada'; r.detalle = L.error; res.fin = 'La petición de ordenar «' + f.nombre + '» no ha salido.'; break; }
+            enviados++;
+            if (L.corte) { vuelo = null; r.estado = 'corte'; res.fin = 'Spotify ha cortado las peticiones al ordenar «' + f.nombre + '».'; break; }
+            // Como al añadir y al quitar: vaya bien, mal o no se sepa, no se repite; se relee y se compara.
+            prog('Comprobando «' + f.nombre + '» en Spotify…', hechas, total);
+            const bien = L.estado >= 200 && L.estado < 300;
+            let ua;
+            try {
+              items = await leePlaylistDirecta(f.id, true); L.relecturas = 1; ua = urisDe(items);
+              if ((bien || L.incierta || L.estado == null) && mismas(ua, prev)) { await espera(ESPERA_COMP); items = await leePlaylistDirecta(f.id, true); L.relecturas = 2; ua = urisDe(items); }
+              leida = Date.now();
+            } catch (e) {
+              vuelo = null;
+              L.errorComp = txtErr(e); r.estado = 'sincomprobar';
+              res.fin = 'No se ha podido comprobar «' + f.nombre + '» releyéndola.';
+              break;
+            }
+            L.cuadra = mismas(ua, puesta);
+            const hay = new Map();
+            ua.forEach(u => hay.set(u, (hay.get(u) || 0) + 1));
+            L.estan = prev.filter(u => { const n = hay.get(u) || 0; if (n) hay.set(u, n - 1); return n > 0; }).length; // las de antes que siguen ahí
+            r.despues = ua.length;
+            ponEnLib(f.id, items, bien && L.cuadra ? snap : ''); libSucia = true;
+            leidasAhora.set(f.id, ua);
+            vuelo = null;
+            if (L.cuadra) { marcaReleer(f.id, false); r.ordenada = true; hechas++; }
+            if (bien && L.cuadra) r.estado = 'amedias';
+            else {
+              r.estado = bien ? 'nocuadra' : L.cuadra ? 'llego' : (L.incierta || L.estado == null ? 'incierta' : 'rechazada');
+              res.fin = bien ? 'Lo releído de «' + f.nombre + '» no está como se pidió ordenarla.'
+                : r.estado === 'llego' ? 'La petición de ordenar «' + f.nombre + '» llegó, pero Spotify no la confirmó: por prudencia se para aquí.'
+                  : r.estado === 'incierta' ? 'No se sabe si llegó la petición de ordenar «' + f.nombre + '».' : 'Spotify ha rechazado ordenar «' + f.nombre + '».';
+            }
+            apunta();
+            if (res.fin) break;
+            prev = ua;
+          }
+        }
+        for (let k = 0; k < f.trozos.length; k++) {
           if (k > 0 && S.parar) { r.estado = 'parada'; res.fin = 'La paraste a mitad de «' + f.nombre + '».'; break; }
-          const lote = falta.slice(k, k + MAX_LOTE);
+          const lote = f.trozos[k].uris.filter(u => prev.indexOf(u) < 0);
+          if (!lote.length) continue;
+          // En su sitio (botón B); al final, sin decir posición, si va al final (y siempre en el botón A).
+          const pos = f.trozos[k].pos < prev.length ? f.trozos[k].pos : undefined;
           const L = { n: lote.length, enviada: false, estado: null, sello: false, error: '', incierta: false, corte: false, relecturas: 0, cuadra: null, estan: null, repes: 0, errorComp: '' };
           r.lotes.push(L);
           prog('Añadiendo ' + canciones(lote.length) + ' a «' + f.nombre + '»…', hechas, total);
@@ -1924,9 +2024,9 @@
           let snap = '';
           r.estado = 'enviando'; marcaReleer(f.id, true); apunta();
           vuelo = { r, L, G, lote };
-          pase = { id: f.id, uris: lote }; // un solo uso: la puerta lo gasta
+          pase = pos === undefined ? { id: f.id, uris: lote } : { id: f.id, uris: lote, pos }; // un solo uso: la puerta lo gasta
           try {
-            const w = await spotify('POST', '/playlists/' + f.id + '/items', { cuerpo: { uris: lote }, leida });
+            const w = await spotify('POST', '/playlists/' + f.id + '/items', { cuerpo: pos === undefined ? { uris: lote } : { uris: lote, position: pos }, leida });
             L.estado = w.estado; snap = String((w.cuerpo && w.cuerpo.snapshot_id) || ''); L.sello = !!snap;
           } catch (e) {
             L.estado = e.status || null; L.error = txtErr(e); L.incierta = !!e.incierta; L.corte = !!e.corte;
@@ -1938,7 +2038,7 @@
           if (L.corte) { vuelo = null; r.estado = 'corte'; G.sinComprobar.push(...lote); res.fin = 'Spotify ha cortado las peticiones al escribir en «' + f.nombre + '».'; break; }
           // 4) Haya ido bien, mal, o no se sepa si llegó: la escritura no se repite; se relee la playlist y se compara.
           prog('Comprobando «' + f.nombre + '» en Spotify…', hechas, total);
-          const esperado = prev.concat(lote), bien = L.estado >= 200 && L.estado < 300;
+          const esperado = pos === undefined ? prev.concat(lote) : prev.slice(0, pos).concat(lote, prev.slice(pos)), bien = L.estado >= 200 && L.estado < 300;
           let ua;
           try {
             items = await leePlaylistDirecta(f.id, true); L.relecturas = 1; ua = urisDe(items);
@@ -2123,15 +2223,21 @@
   }
   // Qué ha pasado en una playlist, en una frase.
   function textoPl(r) {
-    const n = '«' + r.nombre + '»: ', u = r.lotes[r.lotes.length - 1] || {};
+    const u = r.lotes[r.lotes.length - 1] || {}, t = textoPl0(r, u);
+    // Si se ordenó (y se comprobó) y lo que falló vino después, que se sepa que el orden sí quedó hecho.
+    return r.estado !== 'ok' && r.ordenar && r.ordenada && !u.ordena ? t + ' Antes de eso se ordenó (lo más nuevo arriba) y se comprobó.' : t;
+  }
+  function textoPl0(r, u) {
+    const n = '«' + r.nombre + '»: ';
     const cuenta = '(' + r.antes + ' antes, ' + r.despues + ' ahora)';
     const estan = 'de las ' + u.n + ' enviadas se ven ' + u.estan + (u.repes ? ', ' + u.repes + ' de ellas repetidas' : '') + ' ' + cuenta;
     // Lo que no se ve puede estar: Spotify a veces tarda en enseñar un cambio. Que no se dé por perdido ni se añada a mano.
     const ojo = u.estan < u.n ? ' Spotify puede tardar en enseñar un cambio: espera un par de minutos y simula otra vez antes de añadir nada a mano.' : '';
     if (u.quita && r.estado !== 'ok') return n + textoQuita(r, u, cuenta);
+    if (u.ordena && r.estado !== 'ok') return n + textoOrden(r, u, cuenta);
     const yQuitadas = r.quitar == null ? '' : (r.quitar ? ' y quitadas ' + r.quitadas + ' de ' + r.quitar : '') + (r.sinDown ? ' (' + r.sinDown + ' no se han quitado porque todavía no están en Sound Down)' : '');
     switch (r.estado) {
-      case 'ok': return n + 'añadidas ' + r.anadidas + yQuitadas + ' ' + cuenta + '. Comprobado releyendo la playlist.';
+      case 'ok': return n + (r.ordenar && r.ordenada ? 'ordenada, lo más nuevo arriba; ' : '') + 'añadidas ' + r.anadidas + yQuitadas + ' ' + cuenta + '. Comprobado releyendo la playlist.';
       case 'cambiada': return n + 'no se ha tocado. Al releerla justo antes de escribir no era la misma que vio la simulación (ahora tiene ' + canciones(r.antes) + '). Simula otra vez.';
       case 'sinleer': return n + 'no se ha tocado: no se ha podido leer (' + r.detalle + ').';
       case 'parada': return n + 'parada a medias. Añadidas ' + r.anadidas + ' de ' + r.pedidas + (r.quitar ? '; quitadas ' + (r.quitadas || 0) + ' de ' + r.quitar : '') + ' ' + cuenta + (r.quitar ? '; lo hecho está comprobado.' : '; lo añadido está comprobado.');
@@ -2145,6 +2251,23 @@
       case 'nocuadra': return n + 'Spotify respondió ' + u.estado + ', pero al releer no cuadra: ' + estan + '. La escritura no se ha repetido.' + (ojo || ' Míralo en Spotify.');
       case 'enviando': return n + 'quedó a mitad de enviar ' + canciones(u.n) + ' (si la página se cerró o se recargó ahí, no se sabe si llegaron). La escritura no se repite: simula otra vez y se verá lo que hay' + (r.anadidas ? ' (antes de eso, añadidas y comprobadas: ' + r.anadidas + ')' : '') + '.';
       default: return n + 'no se ha tocado: la sincronización se paró antes de llegar a ella.';
+    }
+  }
+  // Lo mismo cuando lo que falló fue la petición de ordenar (botón B, v0.7.1).
+  function textoOrden(r, u, cuenta) {
+    const sinP = t => String(t).replace(/\.+$/, '');
+    const nf = u.estan != null && u.estan < u.n ? u.n - u.estan : 0;
+    const faltan = nf ? ' Ojo: al releer ' + (nf === 1 ? 'falta 1' : 'faltan ' + nf) + ' de las ' + u.n + ' canciones que tenía; ' + (nf === 1 ? 'está' : 'están') + ' en la copia previa de Dropbox.' : '';
+    switch (r.estado) {
+      case 'noenviada': return 'la petición de ordenarla no ha salido (' + r.detalle + '). No se ha tocado.';
+      case 'corte': return 'Spotify cortó las peticiones al ordenarla. No se puede comprobar ahora y la petición no se repite: míralo en Spotify.';
+      case 'sincomprobar': return 'se pidió ordenarla (respuesta: ' + (u.estado == null ? 'ninguna' : u.estado) + ') y no se ha podido comprobar releyendo: ' + sinP(u.errorComp) + '. La petición no se repite: míralo en Spotify.';
+      case 'rechazada': return 'Spotify ha rechazado ordenarla: ' + sinP(u.error) + '.' + (u.estan === u.n ? ' Al releer siguen todas sus canciones ' + cuenta + '.' : faltan) + ' La petición no se ha repetido.';
+      case 'llego': return 'Spotify no confirmó la petición de ordenarla: ' + sinP(u.error) + '. Al releer está ordenada ' + cuenta + '; la petición no se ha repetido.';
+      case 'incierta': return 'se pidió ordenarla una vez, y no se sabe si llegó: ' + sinP(u.error) + '. Al releer ' + (u.cuadra ? 'está ordenada' : 'no está ordenada') + ' ' + cuenta + '.' + faltan + ' La petición no se ha repetido.';
+      case 'nocuadra': return 'Spotify respondió ' + u.estado + ' al ordenarla, pero al releer no está como se pidió ' + cuenta + '.' + faltan + ' La petición no se ha repetido. Míralo en Spotify.';
+      case 'enviando': return 'quedó a mitad de ordenarla (si la página se cerró o se recargó ahí, no se sabe si se ordenó). La petición no se repite: simula otra vez y se verá lo que hay.';
+      default: return 'no se ha tocado: la sincronización se paró antes de llegar a ella.';
     }
   }
   // Lo mismo cuando lo que falló fue una petición de quitar (botón B).
@@ -2179,8 +2302,8 @@
 
   function resumenSincB(r) {
     const bien = r.pls.filter(p => p.estado === 'ok').length, tot = r.pls.reduce((n, p) => n + p.anadidas, 0), quit = r.pls.reduce((n, p) => n + (p.quitadas || 0), 0);
-    const sinD = r.pls.reduce((n, p) => n + (p.sinDown || 0), 0);
-    const hecho = 'añadidas ' + tot + ' y quitadas ' + quit + (sinD ? ' (' + sinD + ' sin quitar de Sound Try: todavía no ' + (sinD === 1 ? 'está' : 'están') + ' en Sound Down)' : '');
+    const sinD = r.pls.reduce((n, p) => n + (p.sinDown || 0), 0), ord = r.pls.filter(p => p.ordenar && p.ordenada).length;
+    const hecho = 'añadidas ' + tot + ' y quitadas ' + quit + (ord ? ' (y ' + (ord === 1 ? '1 playlist ordenada' : ord + ' playlists ordenadas') + ', lo más nuevo arriba)' : '') + (sinD ? ' (' + sinD + ' sin quitar de Sound Try: todavía no ' + (sinD === 1 ? 'está' : 'están') + ' en Sound Down)' : '');
     if (r.abierta && S.tarea && S.tarea.nombre === TAREA_SINC) return { clase: 'mal', texto: 'de Soundeo en marcha ahora mismo, en esta pestaña. Hasta este momento, comprobadas: ' + hecho + '.' };
     if (r.abierta) return { clase: 'mal', texto: 'de Soundeo sin terminar: o sigue en marcha en otra pestaña, o la página se cerró o se recargó antes de acabar. Hasta ese momento, comprobadas: ' + hecho + '. Si se cerró a medias no queda registro en Dropbox (la copia previa sí): simula otra vez para ver cómo está Spotify.' };
     if (!r.fin && bien === r.pls.length) return { clase: 'ok', texto: 'de Soundeo completa: ' + hecho + ' en ' + nPlaylists(bien) + ', comprobado releyendo cada playlist.' };
@@ -2206,8 +2329,8 @@
       p('  copia previa: ' + sc.copia + (sc.completa ? '; copia completa: ' + sc.completa : '') + '; registro: ' + (sc.registro || (sc.errorRegistro ? 'NO GUARDADO (' + sc.errorRegistro + ')' : 'no se llegó a guardar')));
       sc.pls.forEach(r => {
         p('  ' + r.nombre + ' (' + visib(r.publica) + '): ' + r.estado + '; pedidas ' + r.pedidas + '; antes ' + (r.antes == null ? '?' : r.antes) + '; después ' + (r.despues == null ? '?' : r.despues) + '; añadidas ' + r.anadidas +
-          (r.quitar ? '; quitar ' + r.quitar + '; quitadas ' + (r.quitadas || 0) + (r.sinDown ? '; sin quitar por no estar aún en Sound Down ' + r.sinDown : '') : '') + (r.detalle ? '; ' + r.detalle : ''));
-        r.lotes.forEach((L, i) => p('    lote ' + (i + 1) + (L.quita ? ' (quitar)' : '') + ': ' + L.n + '; enviado: ' + (L.enviada ? 'sí, una vez' : r.estado === 'enviando' && i === r.lotes.length - 1 ? 'no se sabe (la página se cerró)' : 'no') + '; respuesta: ' + (L.estado == null ? 'ninguna' : L.estado) + '; sello nuevo: ' + (L.sello ? 'sí' : 'no') +
+          (r.quitar ? '; quitar ' + r.quitar + '; quitadas ' + (r.quitadas || 0) + (r.sinDown ? '; sin quitar por no estar aún en Sound Down ' + r.sinDown : '') : '') + (r.ordenar ? '; ordenar: ' + (r.ordenada ? 'hecho' : 'no') : '') + (r.detalle ? '; ' + r.detalle : ''));
+        r.lotes.forEach((L, i) => p('    lote ' + (i + 1) + (L.quita ? ' (quitar)' : L.ordena ? ' (ordenar)' : '') + ': ' + L.n + '; enviado: ' + (L.enviada ? 'sí, una vez' : r.estado === 'enviando' && i === r.lotes.length - 1 ? 'no se sabe (la página se cerró)' : 'no') + '; respuesta: ' + (L.estado == null ? 'ninguna' : L.estado) + '; sello nuevo: ' + (L.sello ? 'sí' : 'no') +
           '; relecturas: ' + L.relecturas + '; cuadra: ' + (L.cuadra == null ? 'sin comprobar' : L.cuadra ? 'sí' : 'NO') + (L.quita ? '; siguen: ' : '; se ven: ') + (L.estan == null ? '?' : L.estan + ' de ' + L.n) + (L.repes ? ' (' + L.repes + ' repetidas)' : '') +
           (L.error ? '; error: ' + L.error : '') + (L.incierta ? ' [no se sabe si llegó]' : '') + (L.corte ? ' [corte de Spotify]' : '') + (L.errorComp ? '; error al comprobar: ' + L.errorComp : '')));
       });
@@ -2285,7 +2408,11 @@
     if (S.simB) {
       const c = cuenta(S.simB), f = porPlaylistB(S.simB), pl = soundeoActual();
       p('Simulación B ' + fechaHora(S.simB.fecha) + (S.simB.incompleta ? ' [INCOMPLETA ' + S.simB.hechas + '/' + S.simB.unicas.length + ']' : '') + ': favoritos ' + S.simB.unicas.length + '; ya están ' + c.ya + '; se añadirían ' + c.add + '; dudosas ' + c.duda + '; no están ' + c.no + (c.pend ? '; sin buscar por el tope ' + c.pend : ''));
-      SOUNDEO.forEach(([k, nombre]) => p('  ' + nombre + (pl[k] ? '' : ' [SIN PAREJA]') + ': ya ' + f[k].ya + ', añadir ' + f[k].add + ', dudosas ' + f[k].duda + ', no están ' + f[k].no + (f[k].pend ? ', sin buscar ' + f[k].pend : '')));
+      SOUNDEO.forEach(([k, nombre]) => {
+        const o = S.simB.planB && S.simB.planB[k] && S.simB.planB[k].usable ? S.simB.planB[k].orden : null;
+        p('  ' + nombre + (pl[k] ? '' : ' [SIN PAREJA]') + ': ya ' + f[k].ya + ', añadir ' + f[k].add + ', dudosas ' + f[k].duda + ', no están ' + f[k].no + (f[k].pend ? ', sin buscar ' + f[k].pend : '') +
+          (o ? (o.cambia ? ', fuera de su sitio ' + o.fuera + (o.puede ? '' : ' (no se puede ordenar: ' + noOrdena(o) + ')') : ', en su orden') : ''));
+      });
       const de = e => S.simB.unicas.filter(u => u.estado === e);
       p('  Dudosas B (' + de('duda').length + '):');
       de('duda').slice(0, 80).forEach(u => {
@@ -2400,7 +2527,7 @@
     return [
       esc
         ? [h('p', null, 'En este dispositivo Spotify ha concedido permiso para modificar playlists. Desde ese momento ya no es Spotify quien impide un cambio en tus playlists: es el código de esta página.'),
-          h('p', null, 'Esta versión solo deja salir dos cosas, las dos después de guardar una copia en Dropbox y solo con lo que tú marcas y confirmas: (1) añadir canciones al final de tus playlists «NS - …» y «OG - …» del mapa (botón A) y de «Sound All», «Sound Down» y «Sound Try» (botón B); (2) quitar canciones de esas tres de Soundeo, y solo las que la app tiene apuntadas como pareja de un favorito tuyo (las que añadió ella y las que ya estaban y emparejó). De una «NS -», de una «OG -» o de cualquier otra playlist no puede quitar nada. Cualquier otra cosa (otra playlist, reordenar, reemplazar, crear) se corta antes de salir.'),
+          h('p', null, 'Esta versión solo deja salir tres cosas, las tres después de guardar una copia en Dropbox y solo con lo que tú marcas y confirmas: (1) añadir canciones al final de tus playlists «NS - …» y «OG - …» del mapa (botón A), y en su sitio (lo nuevo, arriba) en «Sound All», «Sound Down» y «Sound Try» (botón B); (2) quitar canciones de esas tres de Soundeo, y solo las que la app tiene apuntadas como pareja de un favorito tuyo (las que añadió ella y las que ya estaban y emparejó); (3) ordenar esas tres: la misma lista de canciones en otro orden, ni una más ni una menos. De una «NS -», de una «OG -» o de cualquier otra playlist no puede quitar nada ni cambiar el orden. Cualquier otra cosa (otra playlist, reemplazar unas canciones por otras, crear) se corta antes de salir.'),
           h('p', null, 'Tus likes no se pueden tocar: ese permiso (user-library-modify) no se pide, así que ahí sigue mandando Spotify.')]
         : h('p', null, 'En este dispositivo la app no puede cambiar nada en tu Spotify. Lo garantiza Spotify, no solo el código: aquí solo tiene permisos de lectura, así que Spotify rechaza cualquier intento de añadir, quitar o crear.'),
       h('p', null, 'Permisos pedidos: ' + PERMISOS_SPOTIFY.join(', ') + '.'),
@@ -2498,6 +2625,12 @@
   const esRev = u => u.estado === 'duda' || (u.estado === 'add' && riesgoDe(u) > 0);
   const manoAbiertas = sim => { let n = 0; sim.unicas.forEach(u => u.destinos.forEach(d => { if (d.mano && !d.asi) n++; })); return n; };
   const quitasDe = sim => (sim.planB ? SOUNDEO.reduce((n, [k]) => n + ((sim.planB[k] && sim.planB[k].quitar) || []).length, 0) : 0);
+  // Cuántas de las tres no están en su orden y se pueden ordenar (v0.7.1).
+  const ordenarDe = sim => (sim.planB ? SOUNDEO.filter(([k]) => { const P = sim.planB[k]; return P && P.usable && P.orden && P.orden.puede; }).length : 0);
+  // Por qué una de las tres, fuera de su orden, no se puede ordenar ('' si se puede o si ya está en su orden).
+  const noOrdena = o => (o && o.cambia && !o.puede ? (o.grande ? 'tiene más de ' + MAX_LOTE + ' canciones y no se puede ordenar de una vez'
+    : o.raras ? 'tiene ' + (o.raras === 1 ? '1 elemento que no es una canción' : o.raras + ' elementos que no son canciones') + ' de Spotify (archivo local, episodio o hueco vacío), y la app solo ordena canciones'
+      : 'la lista de Soundeo está incompleta o es de hace más de 24 horas: léela otra vez') : '');
   const falta = cosas => h('p', { class: 'estado mal' }, 'Falta: ' + cosas.filter(Boolean).join(', ') + '. Se hace en Más › Cuentas y ajustes.');
   const chips = (...cs) => h('div', { class: 'chips' }, cs.filter(c => c && c[0]).map(([t, k]) => h('span', { class: 'chip ' + k }, t)));
   function tarjeta(f, eti, titulo, cuerpo, acciones) {
@@ -2518,8 +2651,8 @@
           : S.sxMirado ? 'Todavía no hay ninguna lista: léela en el iPhone con «Leer Soundeo».' : 'Mirando en Dropbox si hay una lista…'));
       if (L && sxAvisos(L).length) cuerpo.push(h('p', { class: 'tarjeta-ojo' }, 'Ojo con esta lista: ' + sxAvisos(L).join('; ') + '.'));
       if (sim) {
-        const c = cuenta(sim), rev = sim.unicas.filter(esRev).length + manoAbiertas(sim), q = quitasDe(sim);
-        cuerpo.push(chips([c.add && '+' + c.add + ' por añadir', 'add'], [q && '−' + q + ' por quitar', 'no'], [rev && rev + (rev === 1 ? ' te espera' : ' te esperan'), 'duda'], [!c.add && !q && !rev && 'Nada que hacer', 'ya']));
+        const c = cuenta(sim), rev = sim.unicas.filter(esRev).length + manoAbiertas(sim), q = quitasDe(sim), o = ordenarDe(sim);
+        cuerpo.push(chips([c.add && '+' + c.add + ' por añadir', 'add'], [q && '−' + q + ' por quitar', 'no'], [o && (o === 1 ? '1 por ordenar' : o + ' por ordenar'), 'add'], [rev && rev + (rev === 1 ? ' te espera' : ' te esperan'), 'duda'], [!c.add && !q && !o && !rev && 'Nada que hacer', 'ya']));
         acc.push(botonN('Seguir', 'Seguir con Soundeo', () => ir('b'), 'principal'));
       } else if (L || S.sxLlegada) acc.push(botonN('Comprobar cambios', 'Comprobar cambios de Soundeo', () => comprobar('b'), 'principal'));
       acc.push(botonN(L || S.sxLlegada ? 'Leer Soundeo de nuevo' : 'Leer Soundeo', 'Leer Soundeo (desde Inicio)', leerSoundeo, L || S.sxLlegada ? 'sec' : 'principal', !S.db));
@@ -2577,7 +2710,7 @@
     if (esB) preparaSincB(); else preparaSinc();
     const plan = esB ? S.planB : S.plan;
     // Si no hay nada que añadir ni que quitar, no hace falta confirmar nada: se queda en «Revisar» («todo al día»).
-    if (plan && !plan.filas.some(f => !f.bloqueo && (f.uris.length || (f.quita && f.quita.length)))) { if (esB) S.planB = null; else S.plan = null; }
+    if (plan && !plan.filas.some(f => !f.bloqueo && (f.uris.length || (f.quita && f.quita.length) || (f.orden && f.orden.puede)))) { if (esB) S.planB = null; else S.plan = null; }
   }
   // «Seguir a confirmar» = preparar la sincronización: enseña la pantalla de confirmar, con nada marcado.
   const seguir = esB => (esB ? preparaSincB() : preparaSinc());
@@ -2821,7 +2954,7 @@
      con la simulación, y las puertas de Spotify no dejan pasar nada que no esté marcado. */
   function pantallaConfirmaB(plan, no) {
     const sim = S.simB, marc = marcadasB(plan), libres = plan.filas.filter(f => !f.bloqueo && f.uris.length);
-    const nAdd = marc.reduce((n, f) => n + f.uris.length, 0), nQ = marc.reduce((n, f) => n + f.quita.length, 0), g = gastoDe(marc);
+    const nAdd = marc.reduce((n, f) => n + f.uris.length, 0), nQ = marc.reduce((n, f) => n + f.quita.length, 0), nO = marc.filter(f => f.ordena).length, g = gastoDe(marc, sim);
     const pon = (o, k, v) => { if (v) o[k] = true; else delete o[k]; };
     // Si de golpe «ya no son favoritas» muchas de las que la app tiene apuntadas, lo más probable es una lectura corta de Soundeo.
     const sinE = new Set(), nReg = sxApuntados();
@@ -2830,13 +2963,14 @@
     return h('div', { class: 'estado confirma', id: 'sincb-conf' },
       h('div', { class: 'fila-titulo confirma-tit' }, 'Marca lo que quieres que se haga en las playlists de Soundeo'),
       h('div', { class: 'fila-sub' }, 'Nada viene marcado. Favoritos de Soundeo leídos el ' + fechaHora(sim.listaT) + '. Simulación del ' + fechaHora(sim.fecha) + '. Spotify leído el ' + fechaHora(S.lib.leida) + '.'),
-      !sim.quitarVale && h('div', { class: 'fila-nota', id: 'sincb-sinquitar' }, 'Esta vez no se propone quitar nada: ' + ((S.sx && sxAvisos(S.sx.lista).join('; ')) || 'la lista de Soundeo no vale para eso') + '. Solo se añade.'),
+      !sim.quitarVale && h('div', { class: 'fila-nota', id: 'sincb-sinquitar' }, 'Esta vez no se propone quitar ni ordenar nada: ' + ((S.sx && sxAvisos(S.sx.lista).join('; ')) || 'la lista de Soundeo no vale para eso') + '. Solo se añade.'),
       muchas && h('div', { class: 'mal', id: 'sincb-muchas' }, 'Ojo: ' + sinE.size + ' canciones saldrían por «ya no es favorita en Soundeo», más de la cuarta parte de las ' + nReg + ' que la app tiene apuntadas. Si no has quitado tantas estrellas, puede que Soundeo no haya dado la lista entera: pulsa «Leer Soundeo» otra vez antes de marcar nada.'),
       h('ul', { class: 'lista plan' }, plan.filas.map((f, i) => {
         const idc = 'marcab-' + i, conCasilla = !f.bloqueo && f.uris.length > 0, puesta = plan.marcadas[f.clave] === true && conCasilla, avisos = f.lineas.filter(l => l.riesgo > 0).length;
         const nq = f.lineasQ.filter(l => plan.quitar[claveQ(f, l.uri)] === true).length;
+        const ord = !f.bloqueo && f.orden && f.orden.cambia, ordOn = ord && f.orden.puede && plan.ordenar[f.clave] === true, ido = 'ordena-' + i;
         const lineas = f.lineas.map((l, k) => ({ l, k })).sort((a, b) => (b.l.riesgo - a.l.riesgo) || (a.k - b.k)).map(x => x.l);
-        return h('li', { class: 'fila' + (f.bloqueo ? (f.nada ? ' cat-ya' : ' cat-no') : (puesta || nq) ? ' cat-add' : '') },
+        return h('li', { class: 'fila' + (f.bloqueo ? (f.nada ? ' cat-ya' : ' cat-no') : (puesta || nq || ordOn) ? ' cat-add' : '') },
           conCasilla
             ? h('input', { type: 'checkbox', id: idc, class: 'marca', checked: puesta, disabled: !!S.tarea, 'aria-label': 'Añadir a ' + (f.nombre || f.nombreSx),
               onchange: e => { pon(plan.marcadas, f.clave, e.target.checked && !f.bloqueo); pinta(); } })
@@ -2844,14 +2978,23 @@
           h('div', { class: 'fila-cuerpo' },
             conCasilla ? h('label', { class: 'fila-titulo', for: idc }, f.nombreSx + ' → ' + (f.nombre || 'sin pareja')) : h('div', { class: 'fila-titulo' }, f.nombreSx + ' → ' + (f.nombre || 'sin pareja')),
             f.bloqueo
-              ? h('div', { class: f.nada ? 'fila-sub' : 'fila-nota' }, f.nada ? 'Nada que añadir ni que quitar.' : 'No se puede marcar: ' + f.bloqueo)
+              ? h('div', { class: f.nada ? 'fila-sub' : 'fila-nota' }, f.nada ? 'Nada que añadir ni que quitar.' + (noOrdena(f.orden) ? ' No está en su orden, pero no se puede ordenar: ' + noOrdena(f.orden) + '.' : '') : 'No se puede marcar: ' + f.bloqueo)
               : [h('div', { class: 'fila-sub' }, 'En Spotify es ' + visib(f.publica) + ' y tiene ' + canciones(f.tiene) + '. ' +
                   (f.uris.length ? (f.uris.length === 1 ? 'Se añadiría 1' : 'Se añadirían ' + f.uris.length) + (avisos ? ' (' + avisos + ' con aviso)' : '') + '. Para añadir' + (f.uris.length === 1 ? 'la' : 'las') + ', marca la casilla de esta fila.' : 'Nada que añadir.') +
-                  (f.lineasQ.length ? ' Se propone quitar ' + f.lineasQ.length + ': ' + (f.lineasQ.length === 1 ? 'tiene su casilla' : 'cada una tiene su casilla') + ', aquí abajo.' : '')),
+                  (f.lineasQ.length ? ' Se propone quitar ' + f.lineasQ.length + ': ' + (f.lineasQ.length === 1 ? 'tiene su casilla' : 'cada una tiene su casilla') + ', aquí abajo.' : '') +
+                  (ord ? ' No está en su orden: ' + (f.orden.fuera === 1 ? '1 canción está' : f.orden.fuera + ' canciones están') + ' fuera de su sitio.' : '')),
                 f.uris.length > 0 && h('div', { class: 'fila-acc' }, h('button', { class: 'btn mini sec', type: 'button', disabled: !!S.tarea, onclick: () => { S.planBVer = S.planBVer === f.clave ? null : f.clave; pinta(); } },
                   S.planBVer === f.clave ? 'Ocultar' : (f.uris.length === 1 ? 'Ver la canción' : 'Ver las ' + f.uris.length))),
                 S.planBVer === f.clave && h('ul', { class: 'plan-canc' }, lineas.map(l =>
                   h('li', null, l.riesgo > 0 && h('span', { class: 'origen' }, 'Con aviso'), l.rb + ' → ' + l.sp, l.nota && h('div', { class: 'fila-nota' }, l.nota)))),
+                ord && h('ul', { class: 'plan-quita plan-orden' }, h('li', { class: ordOn ? 'puesta' : '' },
+                  !f.orden.puede
+                    ? h('div', { class: 'fila-cuerpo' }, h('div', { class: 'fila-nota' }, 'No se puede ordenar: ' + noOrdena(f.orden) + '.'))
+                    : [h('input', { type: 'checkbox', id: ido, class: 'marca', checked: ordOn, disabled: !!S.tarea, 'aria-label': 'Ordenar ' + f.nombre,
+                        onchange: e => { pon(plan.ordenar, f.clave, e.target.checked); pinta(); } }),
+                      h('div', { class: 'fila-cuerpo' },
+                        h('label', { for: ido }, 'Ordenar ' + f.nombre + ': lo más nuevo arriba'),
+                        h('div', { class: 'fila-nota' }, 'Las mismas canciones, en el orden de ' + (f.clave === 'down' ? 'tus descargas de Soundeo (lo último que bajaste, arriba)' : 'tus favoritos de Soundeo (el más nuevo, arriba)') + '. Una sola petición: antes se comprueba que son las mismas canciones y después se relee la playlist.'))])),
                 f.lineasQ.length > 0 && h('ul', { class: 'plan-quita' }, f.lineasQ.map((l, k) => {
                   const idq = 'quita-' + i + '-' + k, on = plan.quitar[claveQ(f, l.uri)] === true;
                   return h('li', { class: on ? 'puesta' : '' },
@@ -2866,20 +3009,21 @@
       })),
       h('div', { class: 'acciones' },
         boton('Marcar añadir en todas', () => { libres.forEach(f => { plan.marcadas[f.clave] = true; }); pinta(); }, 'mini sec', !libres.length || libres.every(f => plan.marcadas[f.clave] === true)),
-        boton('Desmarcar todo', () => { plan.marcadas = {}; plan.quitar = {}; pinta(); }, 'mini sec', !marc.length)),
+        boton('Desmarcar todo', () => { plan.marcadas = {}; plan.quitar = {}; plan.ordenar = {}; pinta(); }, 'mini sec', !marc.length)),
       h('div', { class: 'fila-titulo', id: 'sincb-total' }, marc.length
-        ? 'Marcado: añadir ' + canciones(nAdd) + ' y quitar ' + nQ + ', en ' + nPlaylists(marc.length) + '. Gasta ' + g.escr + (g.escr === 1 ? ' escritura' : ' escrituras') + ' y unas ' + g.lect + ' lecturas de Spotify.'
+        ? 'Marcado: añadir ' + canciones(nAdd) + (nO ? ', quitar ' + nQ + ' y ordenar ' + nPlaylists(nO) : ' y quitar ' + nQ) + ', en ' + nPlaylists(marc.length) + '. Gasta ' + g.escr + (g.escr === 1 ? ' escritura' : ' escrituras') + ' y unas ' + g.lect + ' lecturas de Spotify.'
         : 'Nada marcado: no se envía nada.'),
       h('div', { class: 'confirma-ayuda' }, ayuda('conf-b', 'Qué pasa al confirmar')),
       explica('conf-b', h('ul', { class: 'plan-canc' },
         h('li', null, 'Antes de escribir se guarda una copia en Dropbox con las playlists tal como están. Si no se guarda, no se escribe.'),
         h('li', null, 'Cada playlist se relee de Spotify justo antes de tocarla. Si no es idéntica a la que vio la simulación, no se toca.'),
-        h('li', null, 'Primero se añade (al final, de tu favorito más antiguo al más nuevo) y después se quita. Tras cada paso se relee la playlist y se compara.'),
+        h('li', null, 'Si marcas ordenar una playlist, primero se pone en su orden: las mismas canciones, ni una más ni una menos, con lo más nuevo arriba (Sound All y Sound Try, por tus favoritos; Sound Down, por tus descargas).'),
+        h('li', null, 'Después se añade, cada canción en su sitio (lo nuevo, arriba), y por último se quita. Tras cada paso se relee la playlist y se compara.'),
         h('li', null, 'Solo se quita lo que marcas aquí, canción a canción, y solo canciones que la app tiene apuntadas como pareja de un favorito tuyo: las que añadió ella y las que ya estaban y emparejó (de estas lo dice). Si una está repetida en la playlist, salen todas sus copias.'),
         h('li', null, 'Una petición no se repite nunca. Si algo falla, no cuadra o no se sabe si llegó, la sincronización se para y dice lo que hay.'))),
       no && h('div', { class: 'mal' }, no),
       h('div', { class: 'acciones accion-fija' },
-        boton(marc.length ? 'Confirmar: añadir ' + nAdd + ' y quitar ' + nQ : 'Confirmar', () => confirmaSinc(true), 'principal', !marc.length || !!no),
+        boton(!marc.length ? 'Confirmar' : nO ? 'Confirmar: ' + yLista([nAdd && 'añadir ' + nAdd, nQ && 'quitar ' + nQ, 'ordenar ' + nO]) : 'Confirmar: añadir ' + nAdd + ' y quitar ' + nQ, () => confirmaSinc(true), 'principal', !marc.length || !!no),
         boton('Cancelar', () => cancela(true), 'sec')));
   }
 

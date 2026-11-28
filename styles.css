@@ -284,6 +284,8 @@ label.fila-titulo { display: block; cursor: pointer; }
 .plan-quita li { display: flex; gap: 10px; align-items: flex-start; padding: 10px; background: var(--panel2); border-left: 3px solid var(--no); border-radius: 10px; }
 .plan-quita li.puesta { background: #2d2230; }
 .plan-quita label { font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
+.plan-orden li { border-left-color: var(--add); }
+.plan-orden li.puesta { background: #1f2a3c; }
 
 /* ---- Más ---- */
 .grupo-tit { margin: 22px 4px 8px; font: 700 12px/1 var(--texto); letter-spacing: 0.08em; text-transform: uppercase; color: var(--tinta2); }
