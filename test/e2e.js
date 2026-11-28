@@ -91,7 +91,7 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
 
   // --- arranque ---
   let t = await cuerpo(page);
-  es(/v0\.7\.0/.test(t), 'se ve el número de versión');
+  es(/v0\.7\.1/.test(t), 'se ve el número de versión');
   es(/Solo lectura/.test(t), 'se ve el indicador de solo lectura');
   es(/Sin conectar en este dispositivo/.test(t), 'empieza sin conectar');
   await foto(page, 'cuentas-vacio' + sufijo);
@@ -361,7 +361,7 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
   await pestana(page, 'Diagnóstico');
   const diag = await page.locator('#diag').inputValue();
   es(/Permiso de escritura en este dispositivo: sí/.test(diag) && /Sincronización: sin hacer/.test(diag) && /añade a «NS -» y «OG -»; añade y quita en Sound All, Sound Down y Sound Try; todo con confirmación/.test(diag), 'el diagnóstico dice si hay permiso de escritura y si se ha sincronizado');
-  es(/SynchroSound 0\.7\.0/.test(diag) && /buscador v5/.test(diag) && /escrituras enviadas: 0/.test(diag) && /Simulación/.test(diag) && diag.indexOf('Dudosas (' + (nD - 2) + ')') >= 0, 'el diagnóstico lleva versión, recuentos y dudosas');
+  es(/SynchroSound 0\.7\.1/.test(diag) && /buscador v5/.test(diag) && /escrituras enviadas: 0/.test(diag) && /Simulación/.test(diag) && diag.indexOf('Dudosas (' + (nD - 2) + ')') >= 0, 'el diagnóstico lleva versión, recuentos y dudosas');
   const usoLs = await page.evaluate(() => JSON.parse(localStorage.getItem('ss.uso')).n);
   es(usoLs === mundo.spGets && diag.indexOf('Peticiones a Spotify hoy: ' + usoLs + ' entre todos tus dispositivos (este: ' + usoLs + ')') >= 0, 'el contador del día coincide con lo que ha recibido Spotify (' + usoLs + ' y ' + mundo.spGets + ')');
   es(/; \d+ peticiones a Spotify\n  playlists releídas: «NS - Techno»\n/.test(diag), 'el diagnóstico dice qué playlists se han releído');
@@ -377,14 +377,14 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
   es(diag.indexOf('usuario_prueba') < 0 && diag.indexOf('ejemplo.test') < 0, 'el diagnóstico no lleva el usuario ni el correo');
   await boton(page, 'Copiar').click();
   const porta = await page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
-  if (porta !== null) es(porta.indexOf('SynchroSound 0.7.0') === 0, 'el botón Copiar copia el diagnóstico');
+  if (porta !== null) es(porta.indexOf('SynchroSound 0.7.1') === 0, 'el botón Copiar copia el diagnóstico');
   await foto(page, 'diagnostico' + sufijo);
 
   // --- el candado ---
   await page.locator('.candado').click();
   t = await page.locator('.candado-panel').innerText();
   es(/0 escrituras/.test(t) && t.indexOf(PEDIDOS.split(' ').join(', ')) >= 0, 'el panel del indicador enseña permisos y escrituras');
-  es(/solo deja salir dos cosas/.test(t) && /añadir canciones al final de tus playlists «NS - …» y «OG - …» del mapa/.test(t) && /De una «NS -», de una «OG -» o de cualquier otra playlist no puede quitar nada/.test(t) && /ya no es Spotify quien impide/.test(t) && /user-library-modify/.test(t), 'y dice qué es lo único que puede escribir, quién lo garantiza ahora y que los likes no se pueden tocar');
+  es(/solo deja salir tres cosas/.test(t) && /añadir canciones al final de tus playlists «NS - …» y «OG - …» del mapa/.test(t) && /De una «NS -», de una «OG -» o de cualquier otra playlist no puede quitar nada/.test(t) && /ya no es Spotify quien impide/.test(t) && /user-library-modify/.test(t), 'y dice qué es lo único que puede escribir, quién lo garantiza ahora y que los likes no se pueden tocar');
   es(/Peticiones a Spotify hoy: \d+ entre todos tus dispositivos/.test(t), 'y cuántas peticiones a Spotify se llevan hoy');
 
   // --- la puerta: aun con el permiso de escritura concedido, nada que no sea GET sale hacia Spotify ---
@@ -1526,8 +1526,8 @@ async function casosEstrella() {
 
 // Botón B (v0.5.0): sincronizar Sound All, Sound Down y Sound Try. Añadir, quitar con su propia puerta, el registro
 // de lo que puso la app, lo quitado a mano y las protecciones. La lista de Soundeo se deja ya guardada en Dropbox.
-async function casosSincB() {
-  console.log('Sincronización de Soundeo (botón B)');
+async function casosSincB(soloOrden) {
+  console.log(soloOrden ? 'Ordenar las playlists de Soundeo (botón B, v0.7.1)' : 'Sincronización de Soundeo (botón B)');
   const c = D.cat, U = k => c[k].uri;
   const pis = ts => ts.map(t => ({ added_at: '2026-11-01T10:00:00Z', t }));
   const lista = (favs, dow, mas) => Object.assign({ v: 1, t: Date.now() - 60000, lector: '1.0.0', fav: favs.map(f => [f.id, f.texto, f.dur, f.estado]), dow: dow || [], pag: [1, 1], mal: [] }, mas || {});
@@ -1570,6 +1570,157 @@ async function casosSincB() {
   const intentaQ = (page, it) => page.evaluate(([m, r, o]) => window.SS.spotify(m, r, o).then(() => 'pasó', e => e.message), it);
   const cambiaA = (p, ts) => { p.pistas = pis(ts); p.snapshot_id += 'm'; }; // como si él tocase la playlist a mano en Spotify
 
+  // ---------- v0.7.1: ordenar Sound All, Sound Down y Sound Try (lo más nuevo arriba) y añadir cada canción en su sitio ----------
+  // (SOLO=orden pasa solo esto; SOLO=sincb y la pasada entera, también lo demás de B)
+  const ordenB = async () => {
+    const IPH = Object.assign({}, devices['iPhone 14'], { defaultBrowserType: undefined });
+    const marcaOrden = (x, nombre) => filaB(x, nombre).locator('.plan-orden input.marca').click();
+    const ordenes = x => x.page.evaluate(() => { const o = {}; window.SS.estado.planB.filas.forEach(f => { o[f.clave] = f.orden; }); return o; });
+    const puts = x => x.mundo.escrituras.filter(e => e.metodo === 'PUT');
+    const botonConf = x => x.page.locator('#sincb-conf .acciones .btn', { hasText: /^Confirmar/ }).innerText();
+    const ultimo = (x, re) => JSON.parse(Array.from(x.mundo.archivos.values()).filter(a => re.test(a.ruta)).pop().texto);
+    const tarjetaB = async x => { await pestana(x.page, 'Inicio'); const t = await x.page.locator('.tarjeta', { hasText: 'Soundeo → Spotify' }).innerText(); await pestana(x.page, 'Soundeo a Spotify'); return t; };
+    const sus = x => ['Sound All', 'Sound Down', 'Sound Try'].map(n => rutaDe(pl(x, n)));
+    // Como las tiene él: lo más viejo arriba. Sound All y Sound Down, al revés; Sound Try, con una sola, ya está en su orden.
+    // (Nueva cada vez: el Spotify de mentira añade sobre la misma lista.)
+    const desorden = () => ({ 'Sound All': { pistas: pis([c.s3, c.s2, c.s1]) }, 'Sound Down': { pistas: pis([c.s3, c.s1]) } });
+
+    // ---- Sin marcar ordenar, no se ordena: solo se añade (cada una en su sitio) ----
+    let x = await abre({ cambios: desorden(), ctx: IPH });
+    const fuera0 = otras(x);
+    await simulaB(x);
+    let t = await tarjetaB(x);
+    es(/2 por ordenar/.test(t), 'Inicio dice cuántas de las tres no están en su orden: ' + t.replace(/\s+/g, ' ').slice(0, 140));
+    await prepara(x);
+    let o = await ordenes(x);
+    t = await x.page.locator('#sincb-conf').innerText();
+    es(o.all.fuera === 2 && o.all.puede && o.down.fuera === 2 && o.down.puede && !o.try.cambia && await x.page.locator('#sincb-conf .plan-orden input.marca').count() === 2 && await x.page.locator('#sincb-conf input.marca:checked').count() === 0 &&
+      /Ordenar Sound All: lo más nuevo arriba/.test(t) && /Ordenar Sound Down: lo más nuevo arriba/.test(t) && !/Ordenar Sound Try/.test(t) && /No está en su orden: 2 canciones están fuera de su sitio\./.test(await filaB(x, 'Sound All').innerText()),
+      'Sound All y Sound Down, al revés: cada una con su casilla de ordenar, sin marcar; Sound Try ya está en su orden y no la tiene');
+    await boton(x.page, 'Marcar añadir en todas').click();
+    es(await x.page.locator('#sincb-conf .plan-orden input.marca:checked').count() === 0 && /^Confirmar: añadir 8 y quitar 0$/.test(await botonConf(x)), '«Marcar añadir en todas» no marca ordenar');
+    await confirma(x);
+    let w = x.mundo.escrituras;
+    // todo lo que se añade es más viejo que lo que ya estaba: va detrás, al final (sin posición)
+    es(w.length === 3 && !puts(x).length && w.every(e => e.metodo === 'POST' && !/position/.test(e.cuerpo)) &&
+      JSON.stringify(uris(pl(x, 'Sound All'))) === JSON.stringify(['s3', 's2', 's1', 'paper', 'cobaltExt', 'like1', 'largaExt'].map(U)) && JSON.stringify(uris(pl(x, 'Sound Down'))) === JSON.stringify(['s3', 's1', 'cobaltExt', 'largaExt'].map(U)),
+      'sin marcar ordenar no sale ninguna petición de ordenar: solo las tres de añadir, y lo de antes sigue en su sitio: ' + w.map(e => e.metodo).join(','));
+    es(ultimo(x, /^\/copias\/antes-de-sincronizar-/).playlists.every(p => p.se_va_a_ordenar === false) && ultimo(x, /^\/registro\/sincronizacion-/).playlists.every(p => p.ordenada === undefined), 'la copia y el registro dicen que esta vez no se ordenaba nada');
+
+    // ---- Marcando ordenar: una petición por playlist, con las mismas canciones en su orden ----
+    await simulaB(x);
+    await prepara(x);
+    o = await ordenes(x);
+    es(o.all.fuera === 2 && o.down.fuera === 2 && !o.try.cambia && /Nada que añadir\./.test(await filaB(x, 'Sound All').innerText()) && await filaB(x, 'Sound All').locator('> input.marca').count() === 0, 'siguen sin estar en su orden; sin nada que añadir, la fila solo tiene la casilla de ordenar');
+    await marcaOrden(x, 'Sound All');
+    await marcaOrden(x, 'Sound Down');
+    t = await x.page.locator('#sincb-total').innerText();
+    es(/^Marcado: añadir 0 canciones, quitar 0 y ordenar 2 playlists, en 2 playlists\. Gasta 2 escrituras/.test(t) && /^Confirmar: ordenar 2$/.test(await botonConf(x)), 'el total y el botón cuentan las playlists que se van a ordenar: ' + t);
+    await x.page.locator('#sincb-conf').getByRole('button', { name: 'Qué pasa al confirmar', exact: true }).click();
+    es(/Si marcas ordenar una playlist, primero se pone en su orden: las mismas canciones, ni una más ni una menos/.test(await x.page.locator('#sincb-conf').innerText()), '«Qué pasa al confirmar» explica el orden');
+    await foto(x.page, 'sincb-ordenar-iphone');
+    const n1 = x.mundo.escrituras.length;
+    await confirma(x);
+    w = x.mundo.escrituras.slice(n1);
+    const ordAll = ['s1', 's2', 's3', 'paper', 'cobaltExt', 'like1', 'largaExt'].map(U), ordDown = ['s1', 's3', 'cobaltExt', 'largaExt'].map(U);
+    es(w.length === 2 && w.every(e => e.metodo === 'PUT' && e.q === '') && w[0].ruta === rutaDe(pl(x, 'Sound All')) && w[0].cuerpo === JSON.stringify({ uris: ordAll }) && w[1].ruta === rutaDe(pl(x, 'Sound Down')) && w[1].cuerpo === JSON.stringify({ uris: ordDown }),
+      'salen dos peticiones de ordenar, una por playlist, con las mismas canciones en su orden: ' + w.map(e => e.metodo + ' ' + e.cuerpo.length).join(' ; '));
+    es(JSON.stringify(uris(pl(x, 'Sound All'))) === JSON.stringify(ordAll) && JSON.stringify(uris(pl(x, 'Sound Down'))) === JSON.stringify(ordDown) && JSON.stringify(uris(pl(x, 'Sound Try'))) === JSON.stringify(['s2', 'paper', 'like1'].map(U)),
+      'y quedan con lo más nuevo arriba: Sound All por tus favoritos, Sound Down por «Mis descargas»; Sound Try no se toca');
+    t = await resultado(x);
+    es(/«Sound All»: ordenada, lo más nuevo arriba; añadidas 0 \(7 antes, 7 ahora\)\. Comprobado releyendo la playlist\./.test(t) && /«Sound Down»: ordenada, lo más nuevo arriba; añadidas 0 \(4 antes, 4 ahora\)/.test(t) &&
+      /Sincronización de Soundeo completa: añadidas 0 y quitadas 0 \(y 2 playlists ordenadas, lo más nuevo arriba\) en 2 playlists/.test(await cuerpo(x.page)), 'el resultado dice que quedaron ordenadas, comprobado releyéndolas');
+    let ja = ultimo(x, /^\/copias\/antes-de-sincronizar-/), jr = ultimo(x, /^\/registro\/sincronizacion-/);
+    es(ja.playlists.length === 2 && ja.playlists.every(p => p.se_va_a_ordenar === true) && JSON.stringify(ja.playlists[0].canciones.map(q => q.uri)) === JSON.stringify(['s3', 's2', 's1', 'paper', 'cobaltExt', 'like1', 'largaExt'].map(U)) &&
+      jr.final === 'completa' && jr.playlists.every(p => p.ordenada === true && p.lotes.length === 1 && p.lotes[0].ordenar === true && p.lotes[0].cuadra_al_releer === true),
+      'antes de ordenar, la copia guarda cada playlist en el orden que tenía; el registro dice que quedaron ordenadas');
+    let dg = await x.page.evaluate(() => window.SS.diagnostico());
+    es(/  Sound All \([^)]*\): ok; pedidas 0; antes 7; después 7; añadidas 0; ordenar: hecho/.test(dg) && /    lote 1 \(ordenar\): 7; enviado: sí, una vez; respuesta: 200/.test(dg), 'el diagnóstico cuenta la petición de ordenar');
+    es(otras(x) === fuera0 && puts(x).every(e => sus(x).indexOf(e.ruta) >= 0), 'nada sale hacia otra playlist: las «NS -», las «OG -» y las demás siguen igual');
+    await simulaB(x);
+    dg = await x.page.evaluate(() => window.SS.diagnostico());
+    es(/  Sound All: ya 7, añadir 0, .*, en su orden/.test(dg) && /  Sound Down: ya 4, añadir 0, .*, en su orden/.test(dg) && !/por ordenar/.test(await tarjetaB(x)), 'al comprobar otra vez, las tres están en su orden: ya no se propone ordenar');
+    await x.ctx.close();
+
+    // ---- Ya en su orden, lo nuevo entra en su sitio: el favorito más nuevo, arriba (posición 0) ----
+    const favP = [D.sxFav[3]].concat(D.sxFav.filter((f, i) => i !== 3)); // «Paper Lanterns» es ahora el favorito más nuevo
+    x = await abre({ favs: favP });
+    await simulaB(x);
+    await prepara(x);
+    o = await ordenes(x);
+    es(!o.all.cambia && !o.down.cambia && !o.try.cambia && await x.page.locator('#sincb-conf .plan-orden').count() === 0, 'si ya están en su orden, no sale nada de ordenar');
+    await boton(x.page, 'Marcar añadir en todas').click();
+    es(/Marcado: añadir 9 canciones y quitar 0, en 3 playlists\. Gasta 5 escrituras/.test(await x.page.locator('#sincb-total').innerText()), 'lo que va en dos sitios gasta una escritura por sitio, y el total lo cuenta: ' + await x.page.locator('#sincb-total').innerText());
+    await confirma(x);
+    w = x.mundo.escrituras;
+    const cu = (us, pos) => JSON.stringify(pos === undefined ? { uris: us.map(U) } : { uris: us.map(U), position: pos });
+    es(w.length === 5 && w.every(e => e.metodo === 'POST' && e.q === '') && w[0].ruta === rutaDe(pl(x, 'Sound All')) && w[0].cuerpo === cu(['paper'], 0) && w[1].cuerpo === cu(['cobaltExt', 'like1', 'largaExt']) &&
+      w[2].ruta === rutaDe(pl(x, 'Sound Down')) && w[2].cuerpo === cu(['s3', 'cobaltExt', 'largaExt']) && w[3].ruta === rutaDe(pl(x, 'Sound Try')) && w[3].cuerpo === cu(['paper'], 0) && w[4].cuerpo === cu(['like1']),
+      'el favorito más nuevo entra arriba (posición 0) y lo más viejo, detrás de lo que ya estaba: ' + w.map(e => e.cuerpo.length + (/position/.test(e.cuerpo) ? '@0' : '')).join(' ; '));
+    es(JSON.stringify(uris(pl(x, 'Sound All'))) === JSON.stringify(['paper', 's1', 's2', 's3', 'cobaltExt', 'like1', 'largaExt'].map(U)) && JSON.stringify(uris(pl(x, 'Sound Try'))) === JSON.stringify(['paper', 's2', 'like1'].map(U)) &&
+      JSON.stringify(uris(pl(x, 'Sound Down'))) === JSON.stringify(['s1', 's3', 'cobaltExt', 'largaExt'].map(U)), 'y las tres quedan en su orden, lo más nuevo arriba');
+    es(/«Sound All»: añadidas 4 \(3 antes, 7 ahora\)\. Comprobado releyendo la playlist\./.test(await resultado(x)), 'y el resultado lo da por comprobado');
+    await simulaB(x);
+    es(!/por ordenar/.test(await tarjetaB(x)), 'y al comprobar otra vez siguen en su orden');
+    await x.ctx.close();
+
+    // ---- Spotify rechaza ordenar: no se repite, se relee, se para y no se añade nada ----
+    x = await abre({ cambios: desorden(), mundo: { orden: { estado: 403, mensaje: 'No puedes' } } });
+    await simulaB(x);
+    await prepara(x);
+    await boton(x.page, 'Marcar añadir en todas').click();
+    await marcaOrden(x, 'Sound All');
+    await confirma(x);
+    t = await resultado(x);
+    es(x.mundo.escrituras.length === 1 && puts(x).length === 1 && /«Sound All»: Spotify ha rechazado ordenarla: Spotify respondió 403: No puedes[^.]*\. Al releer siguen todas sus canciones \(3 antes, 3 ahora\)\. La petición no se ha repetido\./.test(t) &&
+      /«Sound Down»: no se ha tocado/.test(t) && /Sincronización de Soundeo parada\. Spotify ha rechazado ordenar «Sound All»\./.test(await cuerpo(x.page)) && JSON.stringify(uris(pl(x, 'Sound All'))) === JSON.stringify(['s3', 's2', 's1'].map(U)),
+      'si Spotify rechaza ordenar: una sola petición, se relee, se para y no se añade nada: ' + x.mundo.escrituras.length + ' | ' + t.slice(0, 300));
+    await x.ctx.close();
+
+    // ---- Spotify dice que sí pero «se come» una canción: se ve al releer, se dice y se para ----
+    x = await abre({ cambios: desorden(), mundo: { orden: { pierde: 1 } } });
+    await simulaB(x);
+    await prepara(x);
+    await boton(x.page, 'Marcar añadir en todas').click();
+    await marcaOrden(x, 'Sound All');
+    await confirma(x);
+    t = await resultado(x);
+    es(x.mundo.escrituras.length === 1 && /«Sound All»: Spotify respondió 200 al ordenarla, pero al releer no está como se pidió \(3 antes, 2 ahora\)\. Ojo: al releer falta 1 de las 3 canciones que tenía; está en la copia previa de Dropbox\. La petición no se ha repetido\./.test(t) &&
+      /Sincronización de Soundeo parada\. Lo releído de «Sound All» no está como se pidió ordenarla\./.test(await cuerpo(x.page)), 'si al releer falta alguna, la app lo dice (y dónde está la copia), no insiste y no sigue: ' + x.mundo.escrituras.length + ' | ' + t.slice(0, 300));
+    await x.ctx.close();
+
+    // ---- La playlist cambió desde la simulación: no se ordena ----
+    x = await abre({ cambios: desorden() });
+    await simulaB(x);
+    await prepara(x);
+    await marcaOrden(x, 'Sound All');
+    cambiaA(pl(x, 'Sound All'), [c.s3, c.s1, c.s2]);
+    await confirma(x);
+    es(x.mundo.escrituras.length === 0 && /«Sound All»: no se ha tocado\. Al releerla justo antes de escribir no era la misma que vio la simulación/.test(await resultado(x)), 'si la playlist cambió desde la simulación, no sale la petición de ordenar');
+    await x.ctx.close();
+
+    // ---- Más de 100 canciones, o algo que no es una canción: no se propone ordenar ----
+    x = await abre({ cambios: { 'Sound All': { pistas: pis(D.relleno.slice(0, 100).concat([c.s3, c.s2, c.s1])) }, 'Sound Down': { pistas: pis([c.s3, c.s1]).concat([{ added_at: '2026-11-01T10:00:00Z', t: null }]) } } });
+    await simulaB(x);
+    await prepara(x);
+    o = await ordenes(x);
+    es(o.all.cambia && o.all.grande && !o.all.puede && /No se puede ordenar: tiene más de 100 canciones y no se puede ordenar de una vez\./.test(await filaB(x, 'Sound All').innerText()) &&
+      o.down.cambia && o.down.raras === 1 && !o.down.puede && /No se puede ordenar: tiene 1 elemento que no es una canción de Spotify/.test(await filaB(x, 'Sound Down').innerText()) && await x.page.locator('#sincb-conf .plan-orden input.marca').count() === 0 && !/por ordenar/.test(await tarjetaB(x)),
+      'con más de 100 canciones o con algo que no es una canción no hay casilla de ordenar, y se dice por qué');
+    await x.ctx.close();
+
+    // ---- Con la lista de Soundeo incompleta, tampoco (el puesto de lo que falta no se sabe) ----
+    x = await abre({ cambios: desorden(), mas: { mal: ['fav-paginas'] } });
+    await simulaB(x);
+    await prepara(x);
+    o = await ordenes(x);
+    es(o.all.cambia && o.all.vieja && !o.all.puede && /No se puede ordenar: la lista de Soundeo está incompleta o es de hace más de 24 horas: léela otra vez\./.test(await filaB(x, 'Sound All').innerText()) &&
+      await x.page.locator('#sincb-conf .plan-orden input.marca').count() === 0 && /Esta vez no se propone quitar ni ordenar nada/.test(await x.page.locator('#sincb-sinquitar').innerText()),
+      'con la lista de Soundeo incompleta no se propone ordenar, y se dice por qué');
+    await x.ctx.close();
+  };
+  if (soloOrden) { await ordenB(); return; }
+
   // ---------- Primera carga: solo añade; nada marcado de entrada; registro de lo que hay de cada favorito ----------
   // este caso, el más largo, va en un iPhone emulado: es donde lo usa él
   let x = await abre({ ctx: Object.assign({}, devices['iPhone 14'], { defaultBrowserType: undefined }) });
@@ -1587,9 +1738,11 @@ async function casosSincB() {
   es(/Marcado: añadir 9 canciones y quitar 0, en 3 playlists\. Gasta 3 escrituras/.test(await x.page.locator('#sincb-total').innerText()), 'el total dice cuánto se añade, cuánto se quita y cuánto gasta');
   await confirma(x);
   let w = x.mundo.escrituras;
-  const espAll = ['largaExt', 'like1', 'cobaltExt', 'paper'].map(U), espDown = ['largaExt', 'cobaltExt', 's3'].map(U), espTry = ['like1', 'paper'].map(U);
+  // v0.7.1: cada una en su sitio, lo más nuevo arriba. Aquí las tres que ya estaban son los favoritos más nuevos, así que lo
+  // nuevo va detrás de ellas (al final, sin posición), del favorito más nuevo al más antiguo; en Sound Down, por «Mis descargas».
+  const espAll = ['paper', 'cobaltExt', 'like1', 'largaExt'].map(U), espDown = ['s3', 'cobaltExt', 'largaExt'].map(U), espTry = ['paper', 'like1'].map(U);
   es(w.length === 3 && w.every(e => e.metodo === 'POST' && e.q === '') && w[0].ruta === rutaDe(pl(x, 'Sound All')) && w[0].cuerpo === JSON.stringify({ uris: espAll }) && w[1].ruta === rutaDe(pl(x, 'Sound Down')) && w[1].cuerpo === JSON.stringify({ uris: espDown }) &&
-    w[2].ruta === rutaDe(pl(x, 'Sound Try')) && w[2].cuerpo === JSON.stringify({ uris: espTry }), 'salen tres escrituras, una por playlist, con lo confirmado y del favorito más antiguo al más nuevo: ' + w.map(e => e.metodo + ' ' + e.cuerpo.length).join(' ; '));
+    w[2].ruta === rutaDe(pl(x, 'Sound Try')) && w[2].cuerpo === JSON.stringify({ uris: espTry }), 'salen tres escrituras, una por playlist, con lo confirmado y cada una en su sitio (aquí detrás de las que ya estaban, que son más nuevas): ' + w.map(e => e.metodo + ' ' + e.cuerpo.length).join(' ; '));
   es(JSON.stringify(uris(pl(x, 'Sound All'))) === JSON.stringify(['s1', 's2', 's3'].map(U).concat(espAll)) && JSON.stringify(uris(pl(x, 'Sound Down'))) === JSON.stringify([U('s1')].concat(espDown)) && JSON.stringify(uris(pl(x, 'Sound Try'))) === JSON.stringify([U('s2')].concat(espTry)), 'y las tres playlists quedan como tenían que quedar');
   es(/Sincronización de Soundeo completa: añadidas 9 y quitadas 0 en 3 playlists, comprobado releyendo cada playlist\./.test(await cuerpo(x.page)) && /«Sound Down»: añadidas 3 \(1 antes, 4 ahora\)\. Comprobado releyendo la playlist\./.test(await resultado(x)), 'el resultado lo cuenta, playlist por playlist');
   es(otras(x) === fuera0, 'ninguna otra playlist ha cambiado');
@@ -1659,7 +1812,7 @@ async function casosSincB() {
   es(w.length === 3 && w[0].metodo === 'DELETE' && w[0].ruta === rutaDe(pl(x, 'Sound All')) && w[0].q === '' && w[0].cuerpo === JSON.stringify({ items: [{ uri: U('like1') }] }) && w[1].metodo === 'POST' && w[1].ruta === rutaDe(pl(x, 'Sound Down')) && w[1].cuerpo === JSON.stringify({ uris: [U('paper')] }) &&
     w[2].metodo === 'DELETE' && w[2].ruta === rutaDe(pl(x, 'Sound Try')) && w[2].cuerpo === JSON.stringify({ items: [{ uri: U('paper') }, { uri: U('like1') }] }),
     'salen tres peticiones: quitar de All, añadir a Down y, después, quitar de Try; cada una con lo marcado y nada más: ' + w.map(e => e.metodo + ' ' + e.ruta.slice(-28, -6) + ' ' + e.cuerpo.length).join(' ; '));
-  es(JSON.stringify(uris(pl(x, 'Sound All'))) === JSON.stringify(['s1', 's2', 's3', 'largaExt', 'cobaltExt', 'paper'].map(U)) && JSON.stringify(uris(pl(x, 'Sound Down'))) === JSON.stringify(['s1', 'largaExt', 'cobaltExt', 's3', 'paper'].map(U)) && JSON.stringify(uris(pl(x, 'Sound Try'))) === JSON.stringify([U('s2')]),
+  es(JSON.stringify(uris(pl(x, 'Sound All'))) === JSON.stringify(['s1', 's2', 's3', 'paper', 'cobaltExt', 'largaExt'].map(U)) && JSON.stringify(uris(pl(x, 'Sound Down'))) === JSON.stringify(['s1', 's3', 'cobaltExt', 'largaExt', 'paper'].map(U)) && JSON.stringify(uris(pl(x, 'Sound Try'))) === JSON.stringify([U('s2')]),
     'la descargada pasa de Try a Down y la que perdió la estrella sale de las que estaba');
   es(/Sincronización de Soundeo completa: añadidas 1 y quitadas 3 en 3 playlists/.test(await cuerpo(x.page)) && /«Sound Try»: añadidas 0 y quitadas 2 de 2 \(3 antes, 1 ahora\)\. Comprobado releyendo la playlist\./.test(await resultado(x)), 'y el resultado lo cuenta');
   dg = await x.page.evaluate(() => window.SS.diagnostico());
@@ -1734,12 +1887,12 @@ async function casosSincB() {
   // ---------- Con la lista de Soundeo incompleta o vieja no se propone quitar nada ----------
   x = await hastaConfirma({ mas: { mal: ['fav-paginas'] } });
   pq = await planQ(x);
-  es(pq.all.q === '' && pq.try.q === '' && await x.page.locator('.plan-quita li').count() === 0 && /Esta vez no se propone quitar nada: no se pudieron leer todas las páginas de favoritos\. Solo se añade\./.test(await x.page.locator('#sincb-sinquitar').innerText()),
+  es(pq.all.q === '' && pq.try.q === '' && await x.page.locator('.plan-quita li').count() === 0 && /Esta vez no se propone quitar ni ordenar nada: no se pudieron leer todas las páginas de favoritos\. Solo se añade\./.test(await x.page.locator('#sincb-sinquitar').innerText()),
     'con una lista incompleta no se propone quitar nada, y se dice por qué: ' + JSON.stringify(pq));
   await x.ctx.close();
   x = await hastaConfirma({ mas: { t: Date.now() - 30 * 3600000 } });
   pq = await planQ(x);
-  es(pq.all.q === '' && pq.try.q === '' && /Esta vez no se propone quitar nada: se leyó hace más de 24 horas\. Solo se añade\./.test(await x.page.locator('#sincb-sinquitar').innerText()), 'con una lista de hace más de 24 horas, tampoco');
+  es(pq.all.q === '' && pq.try.q === '' && /Esta vez no se propone quitar ni ordenar nada: se leyó hace más de 24 horas\. Solo se añade\./.test(await x.page.locator('#sincb-sinquitar').innerText()), 'con una lista de hace más de 24 horas, tampoco');
   await x.ctx.close();
 
   // ---------- Muchas estrellas quitadas de golpe: se avisa (puede ser una lectura corta de Soundeo) ----------
@@ -1765,7 +1918,8 @@ async function casosSincB() {
   // y fuera de una sincronización confirmada, ningún DELETE sale, tampoco hacia una playlist de Soundeo
   const idAll = pl(x, 'Sound All').id, idH = pl(x, 'NS - House').id;
   const nPet = x.mundo.spotifyNoGet.length;
-  for (const it of [['DELETE', '/playlists/' + idAll + '/items', { cuerpo: { items: [{ uri: U('s1') }] }, leida: Date.now() }], ['DELETE', '/playlists/' + idH + '/items', { cuerpo: { items: [{ uri: U('glass') }] }, leida: Date.now() }], ['PUT', '/playlists/' + idAll + '/items', { cuerpo: { uris: [] } }]]) {
+  for (const it of [['DELETE', '/playlists/' + idAll + '/items', { cuerpo: { items: [{ uri: U('s1') }] }, leida: Date.now() }], ['DELETE', '/playlists/' + idH + '/items', { cuerpo: { items: [{ uri: U('glass') }] }, leida: Date.now() }], ['PUT', '/playlists/' + idAll + '/items', { cuerpo: { uris: [] } }],
+    ['PUT', '/playlists/' + idH + '/items', { cuerpo: { uris: [U('s3'), U('glass')] }, leida: Date.now(), actual: [U('glass'), U('s3')] }]]) {
     es(/^Bloqueado: esta versión no envía esa escritura a Spotify/.test(await intentaQ(x.page, it)), 'bloqueado sin confirmación: ' + it[0] + ' ' + it[1].slice(0, 14));
   }
   es(x.mundo.spotifyNoGet.length === nPet, 'y nada de eso llega a Spotify');
@@ -1901,6 +2055,7 @@ async function casosSincB() {
   const decs = await x.page.evaluate(() => JSON.parse(JSON.stringify(window.SS.estado.mem.decisiones)));
   es(JSON.stringify(decs[nuevaK]) === JSON.stringify(decs[viejaK]) && decs[nuevaK].no[0] === U('glass'), 'lo respondido para una canción con «´» en el nombre sigue valiendo con la clave nueva: ' + JSON.stringify(decs[nuevaK]));
   await x.ctx.close();
+  await ordenB();
 }
 
 async function casosSinc() {
@@ -2025,11 +2180,11 @@ async function casosSinc() {
   es(t.indexOf(antes[0].ruta.split('/').pop()) >= 0 && t.indexOf(regs[0].ruta.split('/').pop()) >= 0, 'el resultado nombra la copia y el registro');
   await pestana(x.page, 'Diagnóstico');
   dg = await x.page.locator('#diag').inputValue();
-  es(/escrituras enviadas: 1;/.test(dg) && /Sincronización: [^\n]* \(v0\.7\.0\): completa: añadidas 5 canciones en 1 playlist[^\n]*\n  copia previa: antes-de-sincronizar-[^\n]*; registro: sincronizacion-[^\n]*\n  NS - Techno \(pública\): ok; pedidas 5; antes 0; después 5; añadidas 5\n    lote 1: 5; enviado: sí, una vez; respuesta: 201; sello nuevo: sí; relecturas: 1; cuadra: sí; se ven: 5 de 5\n/.test(dg), 'y el diagnóstico lleva la sincronización entera');
+  es(/escrituras enviadas: 1;/.test(dg) && /Sincronización: [^\n]* \(v0\.7\.1\): completa: añadidas 5 canciones en 1 playlist[^\n]*\n  copia previa: antes-de-sincronizar-[^\n]*; registro: sincronizacion-[^\n]*\n  NS - Techno \(pública\): ok; pedidas 5; antes 0; después 5; añadidas 5\n    lote 1: 5; enviado: sí, una vez; respuesta: 201; sello nuevo: sí; relecturas: 1; cuadra: sí; se ven: 5 de 5\n/.test(dg), 'y el diagnóstico lleva la sincronización entera');
   es((await x.page.evaluate(() => JSON.parse(localStorage.getItem('ss.uso')).n)) === x.mundo.spGets + 1, 'la escritura cuenta en las peticiones del día');
   await x.page.locator('.candado').click();
   t = await x.page.locator('.candado-panel').innerText();
-  es(/y 1 escritura\./.test(t) && /solo deja salir dos cosas/.test(t) && /añadir canciones al final de tus playlists «NS - …» y «OG - …» del mapa/.test(t) && /user-library-modify/.test(t), 'el panel del indicador cuenta la escritura y dice qué es lo único que puede escribir');
+  es(/y 1 escritura\./.test(t) && /solo deja salir tres cosas/.test(t) && /añadir canciones al final de tus playlists «NS - …» y «OG - …» del mapa/.test(t) && /user-library-modify/.test(t), 'el panel del indicador cuenta la escritura y dice qué es lo único que puede escribir');
   await x.page.locator('.candado').click();
   await pestana(x.page, 'rekordbox a Spotify');
   es(await x.page.locator('#sinc-conf').count() === 0 && await boton(x.page, 'Seguir a confirmar').count() === 0 && await boton(x.page, 'Comprobar cambios').isEnabled(), 'tras sincronizar hay que simular otra vez para preparar otra');
@@ -2625,7 +2780,7 @@ async function casosPantalla() {
   const cand = x.page.locator('.candado');
   es(/Escritura limitada/.test(await cand.innerText()) && (await cand.boundingBox()).width <= 44 && await cand.getAttribute('title') === 'Escritura limitada', 'con «‹» el indicador es solo el candado, pero sigue diciendo «Escritura limitada» (texto oculto y al pasar por encima)');
   await cand.click();
-  es(/solo deja salir dos cosas/.test(await x.page.locator('.candado-panel').innerText()), 'y tocándolo abre el mismo panel');
+  es(/solo deja salir tres cosas/.test(await x.page.locator('.candado-panel').innerText()), 'y tocándolo abre el mismo panel');
   await cand.click();
 
   // ---------- Inicio: una tarjeta por botón, con su estado y un solo botón ----------
@@ -2679,7 +2834,7 @@ async function casosPantalla() {
   es(await x.page.evaluate(() => window.SS.estado.vista) === 'cuentas' && (await x.page.locator('#tope-busq').boundingBox()).y < vh, '«Búsquedas al día» abre Cuentas y ajustes en su sitio');
   await pestana(x.page, 'Más');
   await x.page.getByRole('button', { name: 'Qué puede tocar la app', exact: true }).click();
-  es(/solo deja salir dos cosas/.test(await cuerpo(x.page)) && /user-library-modify/.test(await cuerpo(x.page)), '«Qué puede tocar la app» explica lo mismo que el panel del indicador');
+  es(/solo deja salir tres cosas/.test(await cuerpo(x.page)) && /user-library-modify/.test(await cuerpo(x.page)), '«Qué puede tocar la app» explica lo mismo que el panel del indicador');
   // los avisos flotan y no tapan los toques
   es(await x.page.evaluate(() => getComputedStyle(document.querySelector('.avisos')).pointerEvents) === 'none' && await x.page.evaluate(() => getComputedStyle(document.querySelector('.avisos')).position) === 'fixed', 'los avisos flotan sin empujar la página y dejan pasar los toques');
   es(x.consola.length === 0, 'sin errores en la consola: ' + x.consola.join(' | '));
@@ -2710,7 +2865,8 @@ async function casosPantalla() {
   if (SALIDA) fs.mkdirSync(SALIDA, { recursive: true });
   try {
     // SOLO=escritura pasa solo las pruebas de la sincronización (unos minutos menos); SOLO=tope, las del tope de
-    // búsquedas; SOLO=soundeo, las del lector y la simulación de B; SOLO=sincb, las de sincronizar B; SOLO=estrella, las de «Quitar ★»; sin SOLO se pasa todo.
+    // búsquedas; SOLO=soundeo, las del lector y la simulación de B; SOLO=sincb, las de sincronizar B (con las de ordenar);
+    // SOLO=orden, solo las de ordenar las tres de Soundeo (v0.7.1); SOLO=estrella, las de «Quitar ★»; sin SOLO se pasa todo.
     const SOLO = process.env.SOLO || '';
     // SOLO=flujo pasa solo los tres flujos completos; SOLO=casos, los casos sueltos; SOLO=pantalla, los de la pantalla (v0.7.0).
     if (!SOLO || SOLO === 'flujo') {
@@ -2722,6 +2878,7 @@ async function casosPantalla() {
     if (!SOLO || SOLO === 'tope') await casosTope();
     if (!SOLO || SOLO === 'soundeo') await casosSoundeo();
     if (!SOLO || SOLO === 'sincb') await casosSincB();
+    if (SOLO === 'orden') await casosSincB(true);
     if (!SOLO || SOLO === 'estrella') await casosEstrella();
     if (!SOLO || SOLO === 'escritura') await casosSinc();
     if (!SOLO || SOLO === 'pantalla') await casosPantalla();

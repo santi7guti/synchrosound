@@ -483,8 +483,8 @@ es(C.FRESCA_ESCR === 15000 && C.MAX_LOTE === 100 && C.URI_CANCION.test(U(1)) && 
   const plan = (favs, reg, cont, quitar) => C.sxPlan({ favs, reg, cont, quitar: quitar === undefined ? true : quitar });
   const us = l => l.map(a => a.uri.slice(14, 17).replace(/0+$/, '')).join(',');
   let P = plan([fav(3, 'try', 3), fav(2, 'down', 2), fav(1, 'try', 1), fav(4, 'try', null)], {}, { all: [], down: [], try: [] });
-  es(us(P.all.anadir) === 't1,t2,t3' && us(P.down.anadir) === 't2' && us(P.try.anadir) === 't1,t3' && !P.all.quitar.length && !P.all.mano.length && P.all.ya === 0,
-    'primera carga: todo a Sound All y cada una a Down o Try, de la más antigua a la más nueva; la que no tiene pareja no entra: ' + us(P.all.anadir));
+  es(us(P.all.anadir) === 't3,t2,t1' && us(P.down.anadir) === 't2' && us(P.try.anadir) === 't3,t1' && !P.all.quitar.length && !P.all.mano.length && P.all.ya === 0,
+    'primera carga: todo a Sound All y cada una a Down o Try, del favorito más nuevo al más antiguo (v0.7.1: lo nuevo arriba); la que no tiene pareja no entra: ' + us(P.all.anadir));
   P = plan([fav(2, 'down', 2), fav(1, 'try', 1)], {}, { all: [U(1), U(2)], down: [U(2)], try: [U(1)] });
   es(!P.all.anadir.length && !P.down.anadir.length && !P.try.anadir.length && P.all.ya === 2 && P.down.ya === 1 && P.try.ya === 1 && !P.all.quitar.length && !P.try.quitar.length, 'si ya está todo, nada que hacer');
   const reg12 = { 1: { p: { all: U(1), try: U(1) } }, 2: { p: { all: U(2), down: U(2) }, d: 1 } };
@@ -537,6 +537,101 @@ es(C.FRESCA_ESCR === 15000 && C.MAX_LOTE === 100 && C.URI_CANCION.test(U(1)) && 
   es(!P.down.quitar.length && !P.try.anadir.length && P.down.ya === 1, 'nunca vuelve de Down a Try: aunque Soundeo deje de darla por descargada, sigue en Down y no se añade a Try');
   P = plan([fav(1, 'try', 1)], { 1: { p: { all: 'no es una uri' } }, 9: null, 8: { p: null } }, { all: [U(1)], down: [], try: [] });
   es(P.all.ya === 1 && !P.all.quitar.length && us(P.try.anadir) === 't1', 'un registro estropeado no rompe nada ni hace quitar nada');
+
+  // ---------- v0.7.1: el orden de las tres playlists de Soundeo (lo más nuevo arriba) ----------
+  {
+    const t = n => U(n);
+    const fs = [fav(3, 'try', 3), fav(2, 'down', 2), fav(1, 'try', 1)]; // en el orden de Soundeo: el más nuevo primero
+    const rA = C.sxRango('all', fs, [], {});
+    es(rA.get(t(3)) === 0 && rA.get(t(2)) === 1 && rA.get(t(1)) === 2, 'rango de Sound All: el puesto de cada canción es el de su favorito (el más nuevo, arriba)');
+    es(C.sxOrdena([t(1), t(2), t(3)], rA).join() === [t(3), t(2), t(1)].join() && C.sxOrdena([t(1), t(9), t(3)], rA).join() === [t(3), t(1), t(9)].join(),
+      'ordenar: por puesto; la que no es de ningún favorito va al final, como estaba');
+    const fd = [fav(5, 'down', 5), fav(6, 'down', 6), fav(7, 'down', 7)];
+    const rD = C.sxRango('down', fd, [7, 5, 99], {});
+    es(C.sxOrdena([t(5), t(6), t(7)], rD).join() === [t(7), t(5), t(6)].join(), 'Sound Down va por «Mis descargas» (lo último bajado, arriba) y detrás las descargadas que no salen ahí, por favoritos');
+    const rR = C.sxRango('try', [fav(8, 'try', 8)], [], { 8: { p: { try: t(80) } } });
+    es(rR.get(t(80)) === 0 && rR.get(t(8)) === 0, 'también cuenta la canción que la app apuntó para ese favorito en esa playlist');
+    const rT = C.sxRango('try', [fav(3, 'try', 3), fav(4, 'try', 3)], [], {});
+    es(rT.get(t(3)) === 0, 'dos favoritos con la misma canción: se queda con el puesto del más nuevo');
+    const co = (antes, nuevas) => C.sxColoca(antes.map(t), nuevas.map(t), rA);
+    const nn = u => u.slice(15).replace(/0+$/, '');
+    const txt = r => r.final.map(nn).join('') + '|' + r.grupos.map(g => g.pos + ':' + g.uris.map(nn).join('')).join(' ');
+    es(txt(co([2, 1], [3])) === '321|0:3' && txt(co([3, 1], [2])) === '321|1:2' && txt(co([3], [1, 2])) === '321|1:21' && txt(co([], [1, 2, 3])) === '321|0:321',
+      'colocar: lo nuevo va a su sitio (arriba si es lo más nuevo), en un solo grupo si va seguido: ' + [txt(co([2, 1], [3])), txt(co([3, 1], [2])), txt(co([3], [1, 2]))].join(' ; '));
+    es(txt(co([2], [3, 1])) === '321|0:3 2:1', 'colocar: si va en dos sitios, dos grupos, de arriba abajo y cada uno con su posición: ' + txt(co([2], [3, 1])));
+    es(txt(C.sxColoca([t(2), t(9)], [t(1)], rA)) === '219|1:1', 'colocar: lo nuevo va delante de lo que no es de ningún favorito');
+    let Q = C.sxPlan({ favs: fs, reg: {}, cont: { all: [t(1), t(2), t(3)], down: [t(2)], try: [t(3), t(1)] }, quitar: true });
+    es(Q.all.orden.cambia && Q.all.orden.fuera === 2 && !Q.all.orden.grande && !Q.down.orden.cambia && !Q.try.orden.cambia, 'el plan dice qué playlist no está en su orden y cuántas canciones están fuera de su sitio');
+    const larga = Array.from({ length: 101 }, (_, i) => t(100 + i));
+    Q = C.sxPlan({ favs: fs, reg: {}, cont: { all: larga, down: [], try: [] }, quitar: true });
+    es(Q.all.orden.grande === true && Q.all.orden.puede === false, 'con más de ' + C.MAX_LOTE + ' canciones se avisa de que no se puede ordenar de una vez');
+    Q = C.sxPlan({ favs: fs, reg: {}, cont: { all: [t(1), t(2), t(3)], down: [], try: [] }, quitar: true });
+    es(Q.all.orden.puede === true && Q.all.orden.raras === 0, 'fuera de su orden, con menos de ' + C.MAX_LOTE + ' y solo canciones: se puede proponer ordenarla');
+    Q = C.sxPlan({ favs: fs, reg: {}, cont: { all: [t(1), 'spotify:local:Artista:Album:Tema:300', t(3)], down: [], try: [t(1), '', t(3)] }, quitar: true });
+    es(Q.all.orden.cambia && Q.all.orden.raras === 1 && Q.all.orden.puede === false && Q.try.orden.raras === 1 && Q.try.orden.puede === false,
+      'con un archivo local o un hueco vacío en la playlist no se propone ordenarla (la petición los perdería): ' + JSON.stringify(Q.all.orden));
+    // lo que se propone quitar no cuenta para el orden: va a salir
+    Q = C.sxPlan({ favs: [fav(1, 'try', 1)], reg: reg12, cont: { all: [t(2), t(1)], down: [t(2)], try: [t(1)] }, quitar: true });
+    es(us(Q.all.quitar) === 't2' && !Q.all.orden.cambia && Q.all.orden.fuera === 0, 'una canción fuera de su sitio que se propone quitar no hace que se proponga ordenar');
+    Q = C.sxPlan({ favs: [fav(1, 'try', 1)], reg: reg12, cont: { all: [t(2), t(1)], down: [t(2)], try: [t(1)] }, quitar: false });
+    es(!Q.all.quitar.length && Q.all.orden.cambia && Q.all.orden.fuera === 2, 'y si esta vez no se propone quitarla, sí cuenta');
+    es(Q.all.orden.vieja === true && Q.all.orden.puede === false, 'con la lista de Soundeo que no vale para quitar (incompleta o vieja), tampoco se propone ordenar');
+    Q = C.sxPlan({ favs: fd, reg: {}, cont: { all: [], down: [], try: [] }, quitar: true, dow: [6, 7] });
+    es(us(Q.down.anadir) === 't6,t7,t5', 'lo que se añade a Sound Down va en el orden de «Mis descargas»: ' + us(Q.down.anadir));
+  }
+  // la puerta de añadir con posición (solo el botón B)
+  {
+    const [a1, a2] = llamada().pase.uris; // las canciones del permiso de prueba de la puerta de añadir (arriba)
+    const conPos = c => llamada(Object.assign({ pase: { id: PL, uris: [a1, a2], pos: 0 }, cuerpo: { uris: [a1, a2], position: 0 }, permiso: permisoDe({ b: true }) }, c || {}));
+    let gp = C.puerta(conPos());
+    es(!gp.no && gp.pos === 0 && gp.uris.join() === [a1, a2].join(), 'añadir con posición: sale en el botón B, y la puerta devuelve la posición (' + gp.no + ')');
+    es(/posición no vale/.test(C.puerta(conPos({ permiso: permisoDe() })).no), 'en el botón A no se puede pedir una posición');
+    es(/posición no vale/.test(C.puerta(conPos({ pase: { id: PL, uris: [a1, a2], pos: -1 }, cuerpo: { uris: [a1, a2], position: -1 } })).no) &&
+      /posición no vale/.test(C.puerta(conPos({ pase: { id: PL, uris: [a1, a2], pos: 1.5 }, cuerpo: { uris: [a1, a2], position: 1.5 } })).no), 'ni una posición negativa o con decimales');
+    es(/cuerpo/.test(C.puerta(conPos({ cuerpo: { uris: [a1, a2], position: 3 } })).no) && /cuerpo/.test(C.puerta(conPos({ cuerpo: { uris: [a1, a2] } })).no) &&
+      /cuerpo/.test(C.puerta(llamada({ cuerpo: { uris: [a1, a2], position: 0 }, permiso: permisoDe({ b: true }) })).no), 'la posición del cuerpo tiene que ser la confirmada: ni otra, ni que falte, ni una que no se pidió');
+  }
+  // la puerta de ordenar (PUT con la misma lista en otro orden)
+  {
+    const lista = [U(1), U(2), U(3)], nueva = [U(3), U(2), U(1)];
+    const pideO = cambio => {
+      const x = { metodo: 'PUT', ruta: '/playlists/' + ID(1) + '/items', cuerpo: { uris: nueva.slice() }, pase: { id: ID(1), uris: nueva.slice(), ordena: true }, actual: lista.slice(),
+        permiso: { hasta: ahora + 60000, copia: '/copias/x.json', ordena: new Set([ID(1)]), lotesO: 1, pls: new Map(), lotes: 0 },
+        ahora, leida: ahora - 1000, concedido: true, playlist: { nombre: 'Sound All', propia: true }, papel: 'all', papeles: 1, enfria: '' };
+      if (cambio) cambio(x);
+      return x;
+    };
+    let xo = pideO(), go = C.puertaOrden(xo);
+    es(!go.no && go.ordena === true && go.ruta === '/playlists/' + ID(1) + '/items' && go.uris.join() === nueva.join() && xo.permiso.lotesO === 0 && !xo.permiso.ordena.has(ID(1)),
+      'ordenar: la misma lista en otro orden sale, una vez, y gasta el permiso');
+    es(/ya se ha ordenado/.test(C.puertaOrden(Object.assign(pideO(), { permiso: xo.permiso })).no), 'ordenar: la misma petición, repetida, ya no sale');
+    const noO = (cambio, re, texto) => { const r = C.puertaOrden(pideO(cambio)); es(!!r.no && re.test(r.no) && !r.ruta, 'ordenar: ' + texto + ' (' + r.no + ')'); };
+    noO(x => { x.metodo = 'POST'; }, /PUT/, 'solo con PUT');
+    noO(x => { x.pase.ordena = undefined; }, /confirmación/, 'sin la confirmación de ordenar, no');
+    noO(x => { x.concedido = false; }, /no ha concedido/, 'sin permiso de escritura en Spotify, no');
+    noO(x => { x.ruta = '/playlists/' + ID(2) + '/items'; }, /no es la llamada confirmada/, 'otra playlist, no');
+    noO(x => { x.playlist = { nombre: 'NS - House', propia: true }; }, /no se llama/, 'una «NS -», no');
+    noO(x => { x.playlist = { nombre: 'Sound All', propia: false }; }, /no es tuya/, 'una que no es suya, no');
+    noO(x => { x.papeles = 2; }, /más de una/, 'la que hace de dos, no');
+    noO(x => { x.enfria = 'espera'; }, /espera/, 'mientras se enfría, no');
+    noO(x => { x.permiso = null; }, /ninguna sincronización/, 'sin sincronización confirmada, no');
+    noO(x => { x.permiso.hasta = ahora - 1; }, /ninguna sincronización/, 'con el permiso caducado, no');
+    noO(x => { x.permiso.copia = ''; }, /copia/, 'sin copia guardada, no');
+    noO(x => { x.leida = ahora - C.FRESCA_ESCR - 1; }, /releído/, 'sin releerla justo antes, no');
+    noO(x => { x.permiso.ordena = new Set(); }, /no está confirmada para ordenar/, 'si no se marcó ordenar esa playlist, no');
+    noO(x => { x.permiso.lotesO = 0; }, /todas las peticiones/, 'sin peticiones de ordenar por gastar, no');
+    noO(x => { x.pase.uris = []; x.cuerpo.uris = []; }, /entre 1 y/, 'una lista vacía, no');
+    noO(x => { const l = Array.from({ length: 101 }, (_, i) => U(200 + i)); x.pase.uris = l; x.cuerpo.uris = l.slice(); x.actual = l.slice(); }, /entre 1 y/, 'más de ' + C.MAX_LOTE + ', no');
+    noO(x => { x.actual = [U(1), U(2), U(3), U(4)]; }, /mismas canciones/, 'si falta una de las que tiene ahora, no');
+    noO(x => { x.actual = [U(1), U(2)]; x.pase.uris = [U(1), U(2), U(3)]; x.cuerpo.uris = [U(1), U(2), U(3)]; }, /mismas canciones/, 'si sobra una, no');
+    noO(x => { x.actual = [U(1), U(1), U(2)]; }, /mismas canciones/, 'si cambia una repetida por otra, no');
+    noO(x => { x.actual = [U(1), 'spotify:local:a:b:c:1', U(3)]; x.pase.uris = ['spotify:local:a:b:c:1', U(3), U(1)]; x.cuerpo.uris = x.pase.uris.slice(); }, /no es una canción de Spotify/, 'con un archivo local en la playlist, no (no se puede volver a poner)');
+    noO(x => { x.cuerpo = { uris: nueva.slice(), position: 0 }; }, /cuerpo/, 'con algo más en el cuerpo, no');
+    noO(x => { x.cuerpo = { uris: lista.slice() }; }, /cuerpo/, 'con otro orden en el cuerpo que el confirmado, no');
+    const dup = C.puertaOrden(pideO(x => { x.actual = [U(1), U(1), U(2)]; x.pase.uris = [U(2), U(1), U(1)]; x.cuerpo.uris = [U(2), U(1), U(1)]; }));
+    es(!dup.no, 'ordenar: una repetida en la playlist se queda repetida (las mismas canciones, con sus repeticiones)');
+    es(C.puerta(llamada({ metodo: 'PUT', pase: { id: PL, uris: [U(1), U(2)] } })).no === 'solo se permite añadir (POST)', 'la puerta de añadir sigue sin dejar pasar ningún PUT');
+  }
 }
 
 console.log('Núcleo: ' + ok + ' comprobaciones bien, ' + mal + ' mal.');

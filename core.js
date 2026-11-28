@@ -640,13 +640,16 @@
     if (!Array.isArray(us) || us.length < 1 || us.length > MAX_LOTE) return 'el lote no tiene entre 1 y ' + MAX_LOTE + ' canciones';
     if (new Set(us).size !== us.length) return 'el lote repite canciones';
     if (!us.every(u => typeof u === 'string' && URI_CANCION.test(u) && quedan.has(u))) return 'el lote lleva algo que no está confirmado para esa playlist o que ya se envió';
+    // Dónde se meten (v0.7.1): solo el botón B dice una posición (lo más nuevo arriba); el botón A añade siempre al final.
+    const pos = p.pos;
+    if (pos !== undefined && !(per.b === true && Number.isInteger(pos) && pos >= 0 && pos <= 100000)) return 'esa posición no vale para esta sincronización';
     const c = x.cuerpo;
-    if (!c || typeof c !== 'object' || Object.keys(c).length !== 1 || !Array.isArray(c.uris) || c.uris.length !== us.length ||
-        !c.uris.every((u, i) => u === us[i])) return 'el cuerpo no es exactamente el lote confirmado';
+    if (!c || typeof c !== 'object' || Object.keys(c).length !== (pos === undefined ? 1 : 2) || (pos !== undefined && c.position !== pos) ||
+        !Array.isArray(c.uris) || c.uris.length !== us.length || !c.uris.every((u, i) => u === us[i])) return 'el cuerpo no es exactamente el lote confirmado';
     return '';
   }
-  /* Devuelve {no: 'por qué no sale'} o {ruta, uris}: lo que hay que enviar, tal cual. AL APROBAR, GASTA: tacha del
-     permiso las canciones del lote y descuenta un lote. Así la misma llamada, repetida, ya no sale: una canción
+  /* Devuelve {no: 'por qué no sale'} o {ruta, uris[, pos]}: lo que hay que enviar, tal cual. AL APROBAR, GASTA: tacha
+     del permiso las canciones del lote y descuenta un lote. Así la misma llamada, repetida, ya no sale: una canción
      no puede ir dos veces a la misma playlist dentro de una sincronización, llegue o no la primera. */
   function puerta(x) {
     const no = porQueNoSale(x);
@@ -654,7 +657,9 @@
     const quedan = x.permiso.pls.get(x.pase.id), uris = x.pase.uris.slice();
     uris.forEach(u => quedan.delete(u));
     x.permiso.lotes--;
-    return { ruta: '/playlists/' + x.pase.id + '/items', uris };
+    const r = { ruta: '/playlists/' + x.pase.id + '/items', uris };
+    if (x.pase.pos !== undefined) r.pos = x.pase.pos;
+    return r;
   }
 
   // ---------- Soundeo (botón B): la lista de favoritos que trae el lector ----------
@@ -782,6 +787,51 @@
     x.permiso.lotesQ--;
     return { ruta: '/playlists/' + x.pase.id + '/items', uris, quita: true };
   }
+  /* Ordenar una de las tres playlists de Soundeo (botón B, v0.7.1): PUT /playlists/{id}/items con {uris}, que en
+     Spotify sustituye la lista entera por la que se manda. Por eso esta puerta solo deja pasar LA MISMA LISTA en otro
+     orden: las mismas canciones, con las mismas repeticiones, ni una más ni una menos («actual» es la playlist tal como
+     se acaba de releer), todas canciones de Spotify y como mucho MAX_LOTE (lo que admite una petición). Y solo en
+     «Sound All», «Sound Down» o «Sound Try» (propia, con ese nombre y ese papel en el mapa), con «ordenar» confirmado
+     para esa playlist, una sola vez, con la copia guardada y la playlist releída justo antes. */
+  function porQueNoOrdena(x) {
+    const p = x.pase, per = x.permiso;
+    if (x.metodo !== 'PUT') return 'no es una petición de ordenar (PUT)';
+    if (!p || p.ordena !== true || typeof p.id !== 'string') return 'falta la confirmación del usuario';
+    if (x.concedido !== true) return 'Spotify no ha concedido el permiso de escritura';
+    const m = /^\/playlists\/([A-Za-z0-9]{22})\/items$/.exec(String(x.ruta));
+    if (!m || m[1] !== p.id) return 'no es la llamada confirmada';
+    const mal = destinoSxMal(x.playlist || null, x.papel, x.papeles);
+    if (mal !== '') return mal;
+    if (x.enfria !== '') return String(x.enfria || 'no se ha podido comprobar la playlist');
+    if (!per || !(x.ahora < per.hasta)) return 'no hay ninguna sincronización confirmada en curso';
+    if (!per.copia) return 'no hay copia guardada antes de escribir';
+    if (!(x.leida <= x.ahora && x.ahora - x.leida < FRESCA_ESCR)) return 'la playlist no se ha releído de Spotify justo antes de ordenarla';
+    if (!(per.ordena instanceof Set) || !per.ordena.has(p.id)) return 'esa playlist no está confirmada para ordenar, o ya se ha ordenado';
+    if (!(per.lotesO >= 1)) return 'ya han salido todas las peticiones de ordenar confirmadas';
+    const us = p.uris, ya = x.actual;
+    if (!Array.isArray(us) || us.length < 1 || us.length > MAX_LOTE) return 'la lista no tiene entre 1 y ' + MAX_LOTE + ' canciones';
+    if (!us.every(u => typeof u === 'string' && URI_CANCION.test(u))) return 'la lista lleva algo que no es una canción de Spotify';
+    if (!Array.isArray(ya) || ya.length !== us.length) return 'no son las mismas canciones que tiene ahora la playlist';
+    const quedan = new Map();
+    ya.forEach(u => quedan.set(u, (quedan.get(u) || 0) + 1));
+    for (const u of us) {
+      const n = quedan.get(u) || 0;
+      if (!n) return 'no son las mismas canciones que tiene ahora la playlist';
+      quedan.set(u, n - 1);
+    }
+    const c = x.cuerpo;
+    if (!c || typeof c !== 'object' || Object.keys(c).length !== 1 || !Array.isArray(c.uris) || c.uris.length !== us.length ||
+        !c.uris.every((u, i) => u === us[i])) return 'el cuerpo no es exactamente la lista confirmada';
+    return '';
+  }
+  // Devuelve {no} o {ruta, uris, ordena: true}. Al aprobar, gasta: esa playlist ya no se puede volver a ordenar en esta sincronización.
+  function puertaOrden(x) {
+    const no = porQueNoOrdena(x);
+    if (no) return { no };
+    x.permiso.ordena.delete(x.pase.id);
+    x.permiso.lotesO--;
+    return { ruta: '/playlists/' + x.pase.id + '/items', uris: x.pase.uris.slice(), ordena: true };
+  }
   // ¿A cuál de las dos va, además de a Sound All? Descargada (o lo estuvo: nunca vuelve de Down a Try) → Down.
   /* «Quitar ★»: los ids de las canciones viajan a Soundeo dentro de la marca de un solo uso (el cargador instalado solo
      deja pasar «#synchrosound=» y de 16 a 64 letras de A-Za-z0-9_-). Forma: 16 letras o cifras al azar, «-q» y, por
@@ -813,9 +863,49 @@
     return ids;
   }
   function sxDestino(descargada, apunte) { return descargada || (apunte && apunte.d) ? 'down' : 'try'; }
+  /* El orden de cada playlist de Soundeo (v0.7.1), lo más nuevo arriba: en Sound All y Sound Try, el de los favoritos
+     (el más nuevo primero, como los enseña Soundeo); en Sound Down, el de «Mis descargas» (lo último que bajó primero)
+     y, detrás, las que Soundeo da por descargadas y no salen en esa lista, en el orden de favoritos. Devuelve un Map
+     canción de Spotify → puesto (más bajo = más arriba): la que la app apuntó para ese favorito en esa playlist y la
+     que tiene ahora de pareja. Cada canción se queda con el puesto de su favorito más nuevo; la que no es de ningún
+     favorito no tiene puesto (va al final, como esté). */
+  function sxRango(P, favs, dow, reg) {
+    const r = new Map(), d = new Map((Array.isArray(dow) ? dow : []).map((id, i) => [String(id), i])), nd = d.size;
+    (favs || []).forEach((f, i) => {
+      const id = String(f.id), puesto = P === 'down' ? (d.has(id) ? d.get(id) : nd + i) : i;
+      const a = reg && reg[id] && reg[id].p && typeof reg[id].p[P] === 'string' ? reg[id].p[P] : null;
+      [a, f.uris && f.uris[P]].forEach(u => { if (typeof u === 'string' && URI_CANCION.test(u) && !(r.get(u) <= puesto)) r.set(u, puesto); });
+    });
+    return r;
+  }
+  // La lista puesta en su orden: por puesto y, a igual puesto, como estaba. Las que no tienen puesto, al final y como estaban.
+  function sxOrdena(uris, rango) {
+    const pu = u => (rango.has(u) ? rango.get(u) : Infinity);
+    return (uris || []).map((u, i) => ({ u, i, p: pu(u) })).sort((a, b) => (a.p === b.p ? a.i - b.i : a.p < b.p ? -1 : 1)).map(x => x.u);
+  }
+  /* Dónde va cada canción nueva: delante de la primera de las que ya están que tenga un puesto mayor (más vieja), así
+     que en una playlist ordenada queda ordenada (lo nuevo de verdad, arriba). Devuelve {final, grupos}: grupos de
+     canciones nuevas seguidas, de arriba abajo, cada uno con su posición en «final»; metiéndolos en ese orden, cada
+     uno en su posición (contada sobre la playlist con los de arriba ya metidos), queda exactamente «final». */
+  function sxColoca(antes, nuevas, rango) {
+    const pu = u => (rango.has(u) ? rango.get(u) : Infinity), nv = sxOrdena(nuevas, rango), final = [], nueva = [];
+    let k = 0;
+    for (const e of antes || []) {
+      while (k < nv.length && pu(nv[k]) < pu(e)) { final.push(nv[k++]); nueva.push(true); }
+      final.push(e); nueva.push(false);
+    }
+    while (k < nv.length) { final.push(nv[k++]); nueva.push(true); }
+    const grupos = [];
+    final.forEach((u, i) => {
+      if (!nueva[i]) return;
+      const g = grupos[grupos.length - 1];
+      if (g && g.pos + g.uris.length === i) g.uris.push(u); else grupos.push({ pos: i, uris: [u] });
+    });
+    return { final, grupos };
+  }
   /* Qué habría que hacer en las tres playlists. Función pura: no sabe de red ni de pantalla, y todo lo calcula
      por canción de Spotify, no por favorito (dos favoritos pueden ser la misma canción).
-     o = { favs, reg, cont, quitar }:
+     o = { favs, reg, cont, quitar, dow }:
        favs = los favoritos de ahora, en el orden de Soundeo (el más nuevo primero): {id, dest, uris, rech};
               dest = 'down' o 'try' (sxDestino); uris = {all, [dest]}: la canción de Spotify de ese favorito para
               cada playlist (la que ya está allí o la elegida), o nada si no tiene pareja; rech = las que el usuario
@@ -823,9 +913,15 @@
        reg  = el registro de la app: {[id de Soundeo]: {p: {all, down, try: uri que la app puso o emparejó ahí},
               asi: [playlists en las que dijo «Dejarla así»], d: estuvo en Down}};
        cont = {all, down, try}: las uris que tiene ahora cada playlist, o null si no se puede usar;
-       quitar = false si la lista de Soundeo no vale para quitar (incompleta o vieja).
-     Devuelve, por playlist: {usable, ya, anadir: [{uri, sx}], mano: [{uri, sx, asi}], quitar: [{uri, sx, motivo, trasDown, enDown}]}.
-       anadir = lo que quiere y no tiene, del favorito más antiguo al más nuevo (lo nuevo queda al final);
+       quitar = false si la lista de Soundeo no vale para quitar (incompleta o vieja);
+       dow  = «Mis descargas» de Soundeo (ids, lo último que bajó primero): da el orden de Sound Down.
+     Devuelve, por playlist: {usable, ya, anadir: [{uri, sx}], mano: [{uri, sx, asi}], quitar: [{uri, sx, motivo, trasDown, enDown}],
+       rango, orden: {cambia, fuera, grande, raras, puede}}.
+       anadir = lo que quiere y no tiene, en el orden de la playlist (sxRango: lo más nuevo primero);
+       rango  = el puesto de cada canción en esa playlist (sxRango); orden = si la playlist no está en su orden
+                (cuántas fuera de su sitio; «grande» si tiene más de MAX_LOTE y no se puede ordenar de una vez;
+                «raras», cuántas no son canciones de Spotify; «vieja», la lista de Soundeo no vale (como para
+                quitar); «puede» = se puede proponer ordenarla);
        mano   = la app la puso ahí, un favorito la sigue queriendo y ya no está: la quitó él. No se vuelve a añadir;
        quitar = la app la puso ahí, sigue ahí y ya ningún favorito la quiere ahí. motivo: 'descargada' (solo en
                 Try, y solo si está o va a estar en Down: trasDown), 'no-es' o 'sin-estrella'. */
@@ -843,7 +939,7 @@
     }
     const apunte = (id, P) => (reg[id] && reg[id].p && typeof reg[id].p[P] === 'string' ? reg[id].p[P] : null);
     for (const P of SX_ORDEN) {
-      const r = out[P] = { usable: Array.isArray(cont[P]), ya: 0, anadir: [], mano: [], quitar: [] };
+      const r = out[P] = { usable: Array.isArray(cont[P]), ya: 0, anadir: [], mano: [], quitar: [], rango: sxRango(P, o.favs, o.dow, reg), orden: { cambia: false, fuera: 0, grande: false, raras: 0, vieja: false, puede: false } };
       if (!r.usable) continue;
       const dentro = new Set(cont[P]);
       quiere[P].forEach((ids, u) => {
@@ -856,7 +952,8 @@
         if (suyos.length) { r.mano.push({ uri: u, sx: suyos, asi: suyos.every(id => Array.isArray(reg[id].asi) && reg[id].asi.indexOf(P) >= 0) }); return; }
         r.anadir.push({ uri: u, sx: ids });
       });
-      r.anadir.reverse();
+      const pu = a => (r.rango.has(a.uri) ? r.rango.get(a.uri) : Infinity);
+      r.anadir = r.anadir.map((a, i) => ({ a, i })).sort((x, y) => (pu(x.a) === pu(y.a) ? x.i - y.i : pu(x.a) < pu(y.a) ? -1 : 1)).map(x => x.a);
       if (o.quitar !== true) continue;
       const puso = new Map();
       Object.keys(reg).forEach(id => { const u = apunte(id, P); if (u) { if (!puso.has(u)) puso.set(u, []); puso.get(u).push(id); } });
@@ -885,6 +982,21 @@
       return true;
     });
     SX_ORDEN.forEach(P => out[P].quitar.forEach(q => { if (q.motivo !== 'descargada') delete q.enDown; }));
+    // ¿Está cada playlist en su orden? Sin contar lo que se propone quitar (va a salir: que no la dé por desordenada).
+    SX_ORDEN.forEach(P => {
+      const r = out[P];
+      if (!r.usable) return;
+      const sale = new Set(r.quitar.map(q => q.uri)), sigue = cont[P].filter(u => !sale.has(u)), bien = sxOrdena(sigue, r.rango);
+      r.orden.fuera = bien.filter((u, i) => u !== sigue[i]).length;
+      r.orden.cambia = r.orden.fuera > 0;
+      r.orden.grande = cont[P].length > MAX_LOTE;
+      // Solo se ordenan canciones: con un archivo local, un episodio o un hueco vacío, la puerta no dejaría pasar la
+      // petición (y reemplazar la lista los perdería), así que ni se propone.
+      r.orden.raras = cont[P].filter(u => typeof u !== 'string' || !URI_CANCION.test(u)).length;
+      // Con la lista de Soundeo incompleta o vieja tampoco: el puesto de lo que no viene en ella no se sabe.
+      r.orden.vieja = o.quitar === false;
+      r.orden.puede = r.orden.cambia && !r.orden.grande && !r.orden.raras && !r.orden.vieja;
+    });
     return out;
   }
 
@@ -894,5 +1006,6 @@
     consultas, consultaExtended, leeRekordbox, nombreDestino, propMapa, buscaPorNombre, sinRepartir,
     SX_VERSION, sxSuma, sxValida, sxMotivos, sxDescargadas, sxPista,
     SX_PAPELES, SX_ORDEN, SX_MAX_QUITA, sxMarcaQuita, sxIdsDeMarca, destinoSxMal, porQueNoQuita, puertaQuita, sxDestino, sxPlan,
+    sxRango, sxOrdena, sxColoca, porQueNoOrdena, puertaOrden,
   };
 });

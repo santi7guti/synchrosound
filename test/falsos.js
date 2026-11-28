@@ -39,6 +39,11 @@ class Mundo {
       //   aceptan (200) y salen todas las copias de cada canción. {estado, mensaje, red, llega}: como en «escritura»;
       //   {parcial: n} solo quita las n primeras; {oculta: n} las n lecturas siguientes aún enseñan lo de antes.
       quita: null,
+      // orden: lo mismo para las peticiones de ordenar (PUT /playlists/{id}/items con {uris}, que sustituye la lista
+      //   entera): null = se aceptan (200). {estado, mensaje, red, llega}: como en «escritura»; {oculta: n} las n
+      //   lecturas siguientes aún enseñan lo de antes; {pierde: n} Spotify «se come» las n primeras (para ver que la
+      //   app lo nota y lo dice).
+      orden: null,
       itemsFallaTrasEscribir: null, // un código (403…): tras la primera escritura, leer cualquier playlist falla con él
       listaAtrasada: false,      // la lista de playlists sigue dando el sello y el total de antes de escribir
       playlists: null,           // null = las comunes de datos.js; si no, una copia propia (D.copiaBiblio())
@@ -221,7 +226,7 @@ class Mundo {
         if (!this.tokens.sp.has(tok)) return json({ error: { status: 401, message: 'The access token expired' } }, 401);
         const prohibe = msg => json({ error: { status: 403, message: msg || 'Forbidden' } }, 403);
         const mw = u.pathname.match(/^\/v1\/playlists\/([^/]+)\/items$/);
-        if ((metodo !== 'POST' && metodo !== 'DELETE') || !mw) return prohibe();
+        if ((metodo !== 'POST' && metodo !== 'DELETE' && metodo !== 'PUT') || !mw) return prohibe();
         const pw = this.playlists.find(x => x.id === mw[1]);
         if (!pw) return json({ error: { status: 404, message: 'Not found' } }, 404);
         const permisos = (this.scopeDe.get(tok) || '').split(' ');
@@ -244,11 +249,37 @@ class Mundo {
           if (q.estado === 429) { this.sp429++; return ruta.fulfill({ status: 429, headers: Object.assign({ 'content-type': 'application/json' }, CORS_SP), body: JSON.stringify({ error: { status: 429, message: 'Too many requests' } }) }); }
           return json({ error: { status: q.estado, message: q.mensaje || 'Forbidden' } }, q.estado);
         }
-        let uris = null;
-        try { uris = JSON.parse(cuerpo).uris; } catch (e) { uris = null; }
+        const pista = uri => ({ added_at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), t: D.catalogo.find(c => c.uri === uri) || { id: uri.split(':').pop(), uri, type: 'track', name: 'Desconocida', artists: [], duration_ms: 0 } });
+        if (metodo === 'PUT') {
+          // Sustituir la lista entera por la que llega (así reordena la app): las que ya estaban conservan su fecha.
+          let b = null;
+          try { b = JSON.parse(cuerpo); } catch (e) { b = null; }
+          const us = b && b.uris;
+          if (!b || !Array.isArray(us) || us.length > 100 || Object.keys(b).some(k => k !== 'uris')) return json({ error: { status: 400, message: 'Bad request' } }, 400);
+          const pone = () => {
+            const quedan = pw.pistas.slice();
+            pw.pistas = us.map(uri => { const i = quedan.findIndex(e => e.t.uri === uri); return i >= 0 ? quedan.splice(i, 1)[0] : pista(uri); });
+            pw.snapshot_id += 'o';
+          };
+          const o = this.opc.orden;
+          if (!o || (o.estado == null && !o.red)) {
+            const viejas = pw.pistas.slice();
+            pone();
+            if (o && o.pierde) pw.pistas = pw.pistas.slice(o.pierde);
+            if (o && o.oculta) pw.oculta = { n: o.oculta, pistas: viejas, sirve: false };
+            return json({ snapshot_id: pw.snapshot_id }, 200);
+          }
+          if (o.llega) pone();
+          if (o.red) return ruta.abort('connectionreset');
+          return json({ error: { status: o.estado, message: o.mensaje || 'Forbidden' } }, o.estado);
+        }
+        let uris = null, pos = null;
+        try { const b = JSON.parse(cuerpo); uris = b.uris; pos = b.position == null ? null : b.position; } catch (e) { uris = null; }
         if (!Array.isArray(uris) || !uris.length || uris.length > 100) return json({ error: { status: 400, message: 'Bad request' } }, 400);
+        if (pos != null && !(Number.isInteger(pos) && pos >= 0 && pos <= pw.pistas.length)) return json({ error: { status: 400, message: 'Index out of bounds' } }, 400);
         const aplica = () => {
-          for (const uri of uris) pw.pistas.push({ added_at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), t: D.catalogo.find(c => c.uri === uri) || { id: uri.split(':').pop(), uri, type: 'track', name: 'Desconocida', artists: [], duration_ms: 0 } });
+          const nuevas = uris.map(pista);
+          if (pos == null) pw.pistas.push(...nuevas); else pw.pistas.splice(pos, 0, ...nuevas);
           pw.snapshot_id += 'w';
         };
         const esc = this.opc.escritura;
