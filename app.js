@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.6.1';
+  const VERSION = '0.7.0';
   const C = window.SSCore;
 
   const CFG = {
@@ -101,6 +101,7 @@
     copias: null, ultimaCopia: null,
     tarea: null, parar: false, candado: false,
     avisos: [], errores: [], nueva: null, manoTxt: '', manoDe: null, manoConf: null, confRelee: false,
+    ayuda: {}, ancla: null, hechoA: false, hechoB: false, // pantalla (v0.7.0): explicaciones abiertas, a dónde bajar y si se acaba de sincronizar
     plan: null, planVer: null, sinc: ls.get('ss.sinc'),
     cont: { spGet: 0, spEscr: 0, spBloqueadas: 0, sp429: 0, busquedas: 0, deCache: 0, db: 0, ext: 0, tope: 0 },
   };
@@ -2340,39 +2341,98 @@
   }
 
   // ================= interfaz =================
-  const VISTAS = [['cuentas', '', 'Cuentas'], ['a', 'A', 'rekordbox a Spotify'], ['b', 'B', 'Soundeo a Spotify'], ['c', 'C', 'Sin repartir'], ['copia', '', 'Copia'], ['diag', '', 'Diagnóstico']];
-  function ir(v) { S.vista = v; S.confRelee = false; ls.set('ss.vista', v); window.scrollTo(0, 0); if (v === 'b') sxMira(false); pinta(); }
+  /* v0.7.0: la pantalla, rehecha pensando primero en el iPhone (oscura). Abajo, tres pestañas: Inicio, Sin repartir y
+     Más. Desde Inicio, A y B se hacen por pasos, a pantalla completa: Comprobar (simula) › Revisar (lo que pide una
+     respuesta) › Confirmar › Hecho. En «Más», lo de casi nunca. Lo que se escribe no cambia: estas funciones solo
+     deciden qué se ve y dónde; las puertas, la simulación y la sincronización son las de siempre. */
+  const PESTANAS = [['inicio', 'Inicio', 'inicio'], ['c', 'Sin repartir', 'lista'], ['mas', 'Más', 'mas']];
+  const SUB = { cuentas: 'Cuentas y ajustes', mapa: 'Mapa de playlists', mapasx: 'Playlists de Soundeo', copia: 'Copia completa de Spotify', diag: 'Diagnóstico', permisos: 'Qué puede tocar la app' };
+  const FLUJO = { a: 'rekordbox → Spotify', b: 'Soundeo → Spotify' };
+  const VISTAS = ['inicio', 'a', 'b', 'c', 'mas'].concat(Object.keys(SUB));
+  function ir(v, ancla) {
+    if (VISTAS.indexOf(v) < 0) v = 'inicio';
+    S.vista = v; S.confRelee = false; S.ancla = ancla || null; ls.set('ss.vista', v);
+    window.scrollTo(0, 0);
+    if (v === 'b' || v === 'inicio') sxMira(false);
+    pinta();
+  }
   const boton = (texto, fn, clase, off) => h('button', { class: 'btn ' + (clase || ''), type: 'button', onclick: fn, disabled: !!off || !!S.tarea }, texto);
+  // Igual, con un nombre propio para los lectores de pantalla (en Inicio hay dos «Comprobar cambios», uno por tarjeta).
+  const botonN = (texto, nombre, fn, clase, off) => h('button', { class: 'btn ' + (clase || ''), type: 'button', 'aria-label': nombre, onclick: fn, disabled: !!off || !!S.tarea }, texto);
   const enlace = (texto, href) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, texto);
   // Enlace «spotify:»: lo abre la app de Spotify instalada, sin pestaña nueva. Va sin target a propósito.
   const enlaceApp = (texto, uri) => h('a', { href: uri, class: 'app' }, texto);
 
-  function cabecera() {
+  // Iconos dibujados aquí mismo (la política de la página no deja cargar nada de fuera).
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const ICONOS = {
+    inicio: [['path', 'M3 11 12 4l9 7'], ['path', 'M5 10v10h14V10']],
+    lista: [['path', 'M4 6h16M4 12h10M4 18h7'], ['circle', 18, 17, 3]],
+    mas: [['circle', 5, 12, 1.4], ['circle', 12, 12, 1.4], ['circle', 19, 12, 1.4]],
+    atras: [['path', 'M15 18l-6-6 6-6']],
+    sigue: [['path', 'M9 6l6 6-6 6']],
+    ayuda: [['circle', 12, 12, 9], ['path', 'M9.6 9.4a2.5 2.5 0 1 1 3.4 2.4c-.7.3-1 .9-1 1.6'], ['path', 'M12 17h.01']],
+    cerrado: [['rect', 4, 11, 16, 10], ['path', 'M8 11V7a4 4 0 0 1 8 0v4']],
+    abierto: [['rect', 4, 11, 16, 10], ['path', 'M8 11V7a4 4 0 0 1 7.6-1.7']],
+    ok: [['path', 'M20 6 9 17l-5-5']],
+    ojo: [['path', 'M12 9v4'], ['path', 'M12 17h.01'], ['path', 'M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z']],
+  };
+  function icono(n) {
+    const s = document.createElementNS(SVGNS, 'svg');
+    [['viewBox', '0 0 24 24'], ['class', 'ico'], ['aria-hidden', 'true'], ['focusable', 'false'], ['fill', 'none'], ['stroke', 'currentColor'],
+      ['stroke-width', '2'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round']].forEach(([k, v]) => s.setAttribute(k, v));
+    (ICONOS[n] || []).forEach(([t, a, b, c, d]) => {
+      const e = document.createElementNS(SVGNS, t);
+      if (t === 'path') e.setAttribute('d', a);
+      else if (t === 'circle') { e.setAttribute('cx', a); e.setAttribute('cy', b); e.setAttribute('r', c); }
+      else { e.setAttribute('x', a); e.setAttribute('y', b); e.setAttribute('width', c); e.setAttribute('height', d); e.setAttribute('rx', '2'); }
+      s.append(e);
+    });
+    return s;
+  }
+  // Las explicaciones largas, detrás de un botón: se despliegan al tocarlo (lo desplegado vive en S.ayuda).
+  const ayuda = (k, texto) => h('button', { class: 'ayuda' + (S.ayuda[k] ? ' abierta' : ''), type: 'button', 'aria-expanded': S.ayuda[k] ? 'true' : 'false', onclick: () => { S.ayuda[k] = !S.ayuda[k]; pinta(); } }, icono('ayuda'), texto);
+  const explica = (k, ...kids) => (S.ayuda[k] ? h('div', { class: 'explica' }, kids) : null);
+
+  // ---- cabecera, avisos, tarea y pestañas ----
+  function textoCandado(esc) {
     const escritas = S.sp ? S.sp.scope.split(/\s+/).filter(Boolean) : [];
-    const esc = algunaEscritura();
+    return [
+      esc
+        ? [h('p', null, 'En este dispositivo Spotify ha concedido permiso para modificar playlists. Desde ese momento ya no es Spotify quien impide un cambio en tus playlists: es el código de esta página.'),
+          h('p', null, 'Esta versión solo deja salir dos cosas, las dos después de guardar una copia en Dropbox y solo con lo que tú marcas y confirmas: (1) añadir canciones al final de tus playlists «NS - …» y «OG - …» del mapa (botón A) y de «Sound All», «Sound Down» y «Sound Try» (botón B); (2) quitar canciones de esas tres de Soundeo, y solo las que la app tiene apuntadas como pareja de un favorito tuyo (las que añadió ella y las que ya estaban y emparejó). De una «NS -», de una «OG -» o de cualquier otra playlist no puede quitar nada. Cualquier otra cosa (otra playlist, reordenar, reemplazar, crear) se corta antes de salir.'),
+          h('p', null, 'Tus likes no se pueden tocar: ese permiso (user-library-modify) no se pide, así que ahí sigue mandando Spotify.')]
+        : h('p', null, 'En este dispositivo la app no puede cambiar nada en tu Spotify. Lo garantiza Spotify, no solo el código: aquí solo tiene permisos de lectura, así que Spotify rechaza cualquier intento de añadir, quitar o crear.'),
+      h('p', null, 'Permisos pedidos: ' + PERMISOS_SPOTIFY.join(', ') + '.'),
+      S.sp && h('p', null, 'Permisos que Spotify dice haber concedido: ' + (escritas.join(', ') || '(no lo ha dicho)') + '.'),
+      h('p', null, 'En esta sesión: ' + S.cont.spGet + ' lecturas de Spotify y ' + S.cont.spEscr + (S.cont.spEscr === 1 ? ' escritura.' : ' escrituras.')),
+      h('p', null, 'Peticiones a Spotify hoy: ' + usoDe(hoy()).total + ' entre todos tus dispositivos (este: ' + usoDe(hoy()).propio + ').'),
+      h('p', null, 'Búsquedas nuevas hoy: ' + usoDe(hoy()).busq + ' de ' + topeBusq() + ' como mucho.'),
+      h('p', null, 'En Dropbox la app solo ve su carpeta. Ahí escribe archivos nuevos (copias) y su memoria; no borra nada y no toca el XML de rekordbox.'),
+      h('p', null, 'En Soundeo solo lee tus favoritos y tus descargas, salvo quitar la estrella de una canción que marques aquí y toques en el panel del lector, una a una.')];
+  }
+  function cabecera() {
+    const esc = algunaEscritura(), v = S.vista;
+    const padre = SUB[v] ? 'mas' : FLUJO[v] ? 'inicio' : '';
+    const titulo = SUB[v] || FLUJO[v] || (v === 'c' ? 'Sin repartir' : v === 'mas' ? 'Más' : '');
     return h('header', { class: 'cab' },
       h('div', { class: 'cab-fila' },
-        h('div', { class: 'marca' }, 'SynchroSound', h('span', { class: 'ver', title: 'Versión' }, 'v' + VERSION)),
-        h('button', { class: 'candado' + (esc ? ' abierto' : ''), type: 'button', 'aria-expanded': S.candado ? 'true' : 'false', onclick: () => { S.candado = !S.candado; pinta(); } },
-          h('span', { class: 'pestillo', 'aria-hidden': 'true' }, h('span', { class: 'pestillo-pieza' })), esc ? 'Escritura limitada' : 'Solo lectura')),
-      S.candado && h('div', { class: 'candado-panel' + (esc ? ' abierto' : '') },
-        esc
-          ? [h('p', null, 'En este dispositivo Spotify ha concedido permiso para modificar playlists. Desde ese momento ya no es Spotify quien impide un cambio en tus playlists: es el código de esta página.'),
-            h('p', null, 'Esta versión solo deja salir dos cosas, las dos después de guardar una copia en Dropbox y solo con lo que tú marcas y confirmas: (1) añadir canciones al final de tus playlists «NS - …» y «OG - …» del mapa (pestaña A) y de «Sound All», «Sound Down» y «Sound Try» (pestaña B); (2) quitar canciones de esas tres de Soundeo, y solo las que la app tiene apuntadas como pareja de un favorito tuyo (las que añadió ella y las que ya estaban y emparejó). De una «NS -», de una «OG -» o de cualquier otra playlist no puede quitar nada. Cualquier otra cosa (otra playlist, reordenar, reemplazar, crear) se corta antes de salir.'),
-            h('p', null, 'Tus likes no se pueden tocar: ese permiso (user-library-modify) no se pide, así que ahí sigue mandando Spotify.')]
-          : h('p', null, 'En este dispositivo la app no puede cambiar nada en tu Spotify. Lo garantiza Spotify, no solo el código: aquí solo tiene permisos de lectura, así que Spotify rechaza cualquier intento de añadir, quitar o crear.'),
-        h('p', null, 'Permisos pedidos: ' + PERMISOS_SPOTIFY.join(', ') + '.'),
-        S.sp && h('p', null, 'Permisos que Spotify dice haber concedido: ' + (escritas.join(', ') || '(no lo ha dicho)') + '.'),
-        h('p', null, 'En esta sesión: ' + S.cont.spGet + ' lecturas de Spotify y ' + S.cont.spEscr + (S.cont.spEscr === 1 ? ' escritura.' : ' escrituras.')),
-        h('p', null, 'Peticiones a Spotify hoy: ' + usoDe(hoy()).total + ' entre todos tus dispositivos (este: ' + usoDe(hoy()).propio + ').'),
-        h('p', null, 'Búsquedas nuevas hoy: ' + usoDe(hoy()).busq + ' de ' + topeBusq() + ' como mucho.'),
-        h('p', null, 'En Dropbox la app solo ve su carpeta. Ahí escribe archivos nuevos (copias) y su memoria; no borra nada y no toca el XML de rekordbox.')),
-      S.nueva && h('div', { class: 'nueva' }, 'Hay una versión nueva (' + S.nueva + '). ',
-        h('button', { class: 'btn mini', type: 'button', disabled: !!S.tarea, onclick: () => location.replace(location.pathname + '?v=' + encodeURIComponent(S.nueva)) }, 'Recargar')),
-      h('nav', { class: 'pestanas', 'aria-label': 'Secciones' }, VISTAS.map(([v, letra, nombre]) =>
-        h('button', { class: 'pestana' + (S.vista === v ? ' activa' : ''), type: 'button', 'aria-current': S.vista === v ? 'page' : null, onclick: () => ir(v) },
-          letra && h('span', { class: 'letra' }, letra), nombre))));
+        padre && h('button', { class: 'volver', type: 'button', 'aria-label': padre === 'mas' ? 'Volver a Más' : 'Volver a Inicio', onclick: () => ir(padre) }, icono('atras')),
+        titulo ? h('h1', { class: 'cab-titulo' }, titulo) : h('div', { class: 'nombre-app' }, 'SynchroSound'),
+        // En las páginas con «‹» no cabe entero: queda el candado (cerrado o abierto, con su color) y el texto para los lectores de pantalla.
+        h('button', { class: 'candado' + (esc ? ' abierto' : '') + (padre ? ' corto' : ''), type: 'button', title: esc ? 'Escritura limitada' : 'Solo lectura', 'aria-expanded': S.candado ? 'true' : 'false', onclick: () => { S.candado = !S.candado; pinta(); } },
+          icono(esc ? 'abierto' : 'cerrado'), h('span', { class: padre ? 'solo-lector' : null }, esc ? 'Escritura limitada' : 'Solo lectura'))));
   }
+  // Debajo de la cabecera, y no dentro (la cabecera va pegada arriba: con el panel dentro taparía la página).
+  function bajoCabecera() {
+    const esc = algunaEscritura();
+    if (!S.candado && !S.nueva) return null;
+    return h('div', { class: 'bajo-cab' },
+      S.candado && h('div', { class: 'candado-panel' + (esc ? ' abierto' : '') }, textoCandado(esc)),
+      S.nueva && h('div', { class: 'nueva' }, h('span', null, 'Hay una versión nueva (' + S.nueva + ').'),
+        h('button', { class: 'btn mini', type: 'button', disabled: !!S.tarea, onclick: () => location.replace(location.pathname + '?v=' + encodeURIComponent(S.nueva)) }, 'Recargar')));
+  }
+  // Los avisos flotan sobre la parte de abajo y no empujan la página; no tapan los toques (solo su ×).
   function zonaAvisos() {
     return h('div', { class: 'avisos', role: 'status' }, S.avisos.map(a =>
       h('div', { class: 'aviso ' + a.tipo }, h('span', null, a.texto),
@@ -2394,8 +2454,12 @@
     re.className = 'tarea-relleno' + (t.total ? '' : ' sin');
     re.style.setProperty('width', (t.total ? Math.min(100, Math.round(100 * t.hecho / t.total)) : 100) + '%');
   }
+  function barraPestanas() {
+    const activa = SUB[S.vista] ? 'mas' : S.vista;
+    return h('nav', { class: 'pestanas', 'aria-label': 'Secciones' }, PESTANAS.map(([v, nombre, ico]) =>
+      h('button', { class: 'pestana' + (activa === v ? ' activa' : ''), type: 'button', 'aria-current': activa === v ? 'page' : null, onclick: () => ir(v) }, icono(ico), h('span', null, nombre))));
+  }
 
-  // ---- Cuentas ----
   /* Mientras dura un corte de Spotify se dice arriba, con la opción de probar gastando una sola petición y una
      casilla para escribir el plazo que da Spotify. La casilla no va en un formulario: la política de la página
      los prohíbe. */
@@ -2428,59 +2492,188 @@
             boton('Guardar plazo', () => guardaMano(false), 'mini')),
         h('div', { class: 'fila-sub' }, 'Cómo verlo en el PC: F12 → Network → la última fila en rojo → Headers → Response headers → Retry-After. No copies nada de «Request headers»: lleva la llave de tu sesión.')));
   }
-  function vistaCuentas() {
-    const X = S.xml && S.xml.datos;
-    const cand = S.archivos ? S.archivos.filter(pareceXml) : null;
-    return [
-      h('section', { class: 'bloque' },
-        h('h2', null, 'Dropbox'),
-        h('p', { class: 'nota' }, 'Guarda las copias y la memoria de la app. SynchroSound solo ve su propia carpeta (Aplicaciones/SynchroSound); el resto de tu Dropbox, tu música incluida, queda fuera de su alcance.'),
-        h('p', { class: 'estado' + (S.db ? ' ok' : '') }, S.db ? 'Conectado' + (S.dbNombre ? ' como ' + S.dbNombre : '') + '.' : 'Sin conectar en este dispositivo.'),
-        h('div', { class: 'acciones' }, S.db ? boton('Desconectar Dropbox de este dispositivo', () => desconecta('db'), 'sec') : boton('Conectar Dropbox', () => conecta('db')))),
-      h('section', { class: 'bloque' },
-        h('h2', null, 'Spotify'),
-        h('p', { class: 'nota' }, 'Se piden tres permisos para leer playlists y likes y dos para modificar playlists. Con estos últimos la app solo hace una cosa: añadir canciones a tus playlists «NS -» y «OG -» cuando tú lo confirmas en la pestaña A. El permiso de tocar los likes no se pide nunca.'),
-        h('p', { class: 'estado' + (S.sp ? ' ok' : '') }, S.sp ? 'Conectado' + (S.yo ? ' como ' + S.yo.nombre : '') + '.' : 'Sin conectar en este dispositivo.'),
-        S.sp && h('p', { class: 'nota' }, 'Permisos concedidos: ' + (S.sp.scope || '(Spotify no lo ha dicho)') + '.'),
-        S.sp && !tieneEscritura() && h('div', { class: 'estado' }, 'En este dispositivo Spotify está conectado solo con permisos de lectura: todo funciona como antes y aquí no se puede escribir nada. Para sincronizar hay que volver a conectarlo.',
-          h('div', { class: 'acciones' }, botonReconecta())),
-        S.sp && bandaCorte(),
-        h('div', { class: 'acciones' }, S.sp ? boton('Desconectar Spotify de este dispositivo', () => desconecta('sp'), 'sec') : boton('Conectar Spotify', () => conecta('sp')))),
-      h('section', { class: 'bloque' },
-        h('h2', null, 'rekordbox'),
-        h('p', { class: 'nota' }, 'Se lee el XML que rekordbox guarda al cerrarse en la carpeta de SynchroSound de tu Dropbox. La app lo lee y nunca lo modifica.'),
-        !S.db ? h('p', { class: 'estado' }, 'Conecta Dropbox para elegir el archivo.') : [
-          S.xml ? h('div', { class: 'estado ok' },
-            h('div', null, 'Archivo: ' + S.xml.ruta + ', último cambio el ' + fechaHora(S.xml.fecha) + ' (comprobado a las ' + soloHora(S.xml.visto) + ').'),
-            h('div', { class: 'fila-sub' }, 'Si cierras rekordbox sin haber cambiado nada, esa fecha no se mueve: el archivo es idéntico y Dropbox no lo cuenta como cambio.'),
-            h('div', null, X.entradas + ' entradas (' + X.producto.trim() + '). Del mapa: ' + X.delMapa.filter(p => p.grupo === 'NS').length + ' playlists New School y ' + X.delMapa.filter(p => p.grupo === 'OG').length + ' Old Gems.'),
-            h('div', null, 'Ignoradas: ' + X.ignoradas.soundcloud + ' de SoundCloud y ' + X.ignoradas.sampler + (X.ignoradas.sampler === 1 ? ' sample.' : ' samples.')))
-            : h('p', { class: 'estado' }, 'Sin archivo elegido.'),
-          X && !X.delMapa.length && h('p', { class: 'estado mal' }, 'En este XML no encuentro las carpetas «New School (…)» ni «Old Gems».'),
-          h('div', { class: 'acciones' }, boton(S.archivos ? 'Actualizar la lista de archivos' : 'Ver archivos de la carpeta', () => tarea('Leer la carpeta de Dropbox', async () => { S.archivos = await listaCarpeta('', true); }), 'sec')),
-          cand && (cand.length ? h('ul', { class: 'lista' }, cand.map(a => h('li', { class: 'fila' },
-            h('div', { class: 'fila-cuerpo' }, h('div', { class: 'fila-titulo' }, a.ruta), h('div', { class: 'fila-sub' }, kb(a.tam) + ', modificado el ' + fechaHora(a.fecha))),
-            boton(S.xml && S.xml.ruta === a.ruta ? 'Volver a leer' : 'Usar este', () => tarea('Leer el XML', async () => { await cargaXml(a.ruta); ponAjuste('xml', a.ruta); }), 'mini'))))
-            : h('p', { class: 'estado' }, 'No hay ningún XML en la carpeta de la app. En rekordbox, pon la carpeta de «XML Auto Export» en Dropbox › Aplicaciones › SynchroSound y cierra rekordbox.')),
-        ]),
-      h('section', { class: 'bloque' },
-        h('h2', null, 'Ajustes'),
-        h('p', { class: 'nota' }, 'Spotify limita lo que puede pedir esta app cada día y no dice cuánto. Por eso las búsquedas nuevas tienen un tope diario, entre todos tus dispositivos: al llegar, la app deja de buscar y sigue otro día. Lo ya buscado no se repite.'),
-        h('div', { class: 'mapa-sel' },
-          h('label', { for: 'tope-busq' }, 'Búsquedas nuevas al día, como mucho: '),
-          h('select', { id: 'tope-busq', disabled: !S.mem || !!S.tarea, onchange: e => { ponAjuste('topeBusq', Number(e.target.value)); pinta(); } },
-            TOPES_BUSQ.map(n => h('option', { value: String(n), selected: n === topeBusq() }, n + (n === TOPE_BUSQ ? ' (lo normal)' : ''))))),
-        h('p', { class: 'estado' }, S.mem ? 'Hoy llevas ' + usoDe(hoy()).busq + ' de ' + topeBusq() + '.' : 'Conecta Dropbox para poder cambiarlo: el ajuste se guarda en la memoria común.')),
-      h('section', { class: 'bloque' },
-        h('h2', null, 'Soundeo y SoundCloud'),
-        h('p', { class: 'nota' }, 'Soundeo no tiene conexión para apps. Tus favoritos (★) y tus descargas los lee un lector pequeño que se instala una vez en el iPhone, en Safari con la extensión Userscripts (la misma de Soundeo Feed). Solo arranca cuando llegas a Soundeo desde la pestaña B, con «Leer Soundeo» o con «Ir a Soundeo a quitar ★»: mientras usas Soundeo no hace nada. Lee tus favoritos y tus descargas; lo único que puede cambiar allí es quitar la estrella de las canciones que marques aquí, y solo de la que toques en su panel, una a una. Nunca da estrellas ni descarga.'),
-        h('p', null, h('a', { href: SX_LECTOR, id: 'sx-instalar', target: '_blank', rel: 'noopener noreferrer' }, 'Instalar el lector de Soundeo')),
-        h('p', { class: 'nota' }, 'SoundCloud no se puede conectar: su API no lo permite.')),
-    ];
+
+  // ---- Inicio ----
+  // Lo que pide una respuesta antes de confirmar: las dudosas y las seguras que llevan aviso.
+  const esRev = u => u.estado === 'duda' || (u.estado === 'add' && riesgoDe(u) > 0);
+  const manoAbiertas = sim => { let n = 0; sim.unicas.forEach(u => u.destinos.forEach(d => { if (d.mano && !d.asi) n++; })); return n; };
+  const quitasDe = sim => (sim.planB ? SOUNDEO.reduce((n, [k]) => n + ((sim.planB[k] && sim.planB[k].quitar) || []).length, 0) : 0);
+  const falta = cosas => h('p', { class: 'estado mal' }, 'Falta: ' + cosas.filter(Boolean).join(', ') + '. Se hace en Más › Cuentas y ajustes.');
+  const chips = (...cs) => h('div', { class: 'chips' }, cs.filter(c => c && c[0]).map(([t, k]) => h('span', { class: 'chip ' + k }, t)));
+  function tarjeta(f, eti, titulo, cuerpo, acciones) {
+    return h('section', { class: 'tarjeta' },
+      h('button', { class: 'tarjeta-cab', type: 'button', 'aria-label': 'Abrir ' + titulo, onclick: () => ir(f) },
+        h('span', { class: 'eti' }, eti), h('span', { class: 'tarjeta-titulo' }, titulo), icono('sigue')),
+      cuerpo, h('div', { class: 'tarjeta-acc' }, acciones));
+  }
+  function tarjetaB() {
+    const listo = S.db && S.sp, L = S.sx && S.sx.lista, sim = S.simB, marc = S.mem && S.sx ? sxMarcadas() : [];
+    const cuerpo = [], acc = [];
+    if (!listo) {
+      cuerpo.push(falta([!S.db && 'conectar Dropbox', !S.sp && 'conectar Spotify']));
+      acc.push(boton('Ir a Cuentas y ajustes', () => ir('cuentas'), 'sec'));
+    } else {
+      cuerpo.push(h('p', { class: 'tarjeta-dato' }, S.sxLlegada ? 'Lista recién leída (' + textoLista(S.sxLlegada.lista) + '): se está guardando en Dropbox.'
+        : L ? 'Lista de Soundeo del ' + fechaHora(L.t) + ': ' + textoLista(L) + '.'
+          : S.sxMirado ? 'Todavía no hay ninguna lista: léela en el iPhone con «Leer Soundeo».' : 'Mirando en Dropbox si hay una lista…'));
+      if (L && sxAvisos(L).length) cuerpo.push(h('p', { class: 'tarjeta-ojo' }, 'Ojo con esta lista: ' + sxAvisos(L).join('; ') + '.'));
+      if (sim) {
+        const c = cuenta(sim), rev = sim.unicas.filter(esRev).length + manoAbiertas(sim), q = quitasDe(sim);
+        cuerpo.push(chips([c.add && '+' + c.add + ' por añadir', 'add'], [q && '−' + q + ' por quitar', 'no'], [rev && rev + (rev === 1 ? ' te espera' : ' te esperan'), 'duda'], [!c.add && !q && !rev && 'Nada que hacer', 'ya']));
+        acc.push(botonN('Seguir', 'Seguir con Soundeo', () => ir('b'), 'principal'));
+      } else if (L || S.sxLlegada) acc.push(botonN('Comprobar cambios', 'Comprobar cambios de Soundeo', () => comprobar('b'), 'principal'));
+      acc.push(botonN(L || S.sxLlegada ? 'Leer Soundeo de nuevo' : 'Leer Soundeo', 'Leer Soundeo (desde Inicio)', leerSoundeo, L || S.sxLlegada ? 'sec' : 'principal', !S.db));
+      if (marc.length) acc.push(botonN('Ir a Soundeo a quitar ★ (' + Math.min(marc.length, C.SX_MAX_QUITA) + ')', 'Ir a Soundeo a quitar ★ (desde Inicio)', irAQuitarEstrellas, 'sec'));
+    }
+    return tarjeta('b', 'B', 'Soundeo → Spotify', cuerpo, acc);
+  }
+  function tarjetaA() {
+    const sim = S.sim, cuerpo = [], acc = [];
+    if (!S.db || !S.sp || !S.xml) {
+      cuerpo.push(falta([!S.db && 'conectar Dropbox', !S.sp && 'conectar Spotify', !S.xml && 'elegir el XML de rekordbox']));
+      acc.push(boton('Ir a Cuentas y ajustes', () => ir('cuentas'), 'sec'));
+    } else {
+      cuerpo.push(h('p', { class: 'tarjeta-dato' }, 'XML de rekordbox del ' + fechaHora(S.xml.fecha) + ' · ' + nPlaylists(S.xml.datos.delMapa.length) + '.'));
+      if (sim) {
+        const c = cuenta(sim), rev = sim.unicas.filter(esRev).length;
+        cuerpo.push(tira(c), chips([c.add && '+' + c.add + ' por añadir', 'add'], [rev && rev + (rev === 1 ? ' te espera' : ' te esperan'), 'duda'], [c.ya + ' ya están', 'ya'], [c.no && c.no + ' no están', 'gris']));
+        acc.push(botonN('Seguir', 'Seguir con rekordbox', () => ir('a'), 'principal'));
+      } else acc.push(botonN('Comprobar cambios', 'Comprobar cambios de rekordbox', () => comprobar('a'), 'principal'));
+    }
+    return tarjeta('a', 'A', 'rekordbox → Spotify', cuerpo, acc);
+  }
+  function lineaUltima() {
+    const r = ultimaSinc();
+    if (!r) return null;
+    const rs = resumenSinc(r);
+    return h('button', { class: 'ultima ' + rs.clase, type: 'button', onclick: () => ir(r.b ? 'b' : 'a') }, icono(rs.clase === 'ok' ? 'ok' : 'ojo'),
+      h('span', null, 'Última sincronización (' + fechaHora(r.t) + '): ' + rs.texto));
+  }
+  function vistaInicio() {
+    const nC = S.c ? S.c.filas.filter(f => !oculta(f.uri)).length : null;
+    return [S.sp && bandaCorte(), tarjetaB(), tarjetaA(),
+      h('button', { class: 'fila-c', type: 'button', onclick: () => ir('c') }, h('span', { class: 'eti' }, 'C'),
+        h('span', { class: 'fc-txt' }, h('span', { class: 'fc-tit' }, 'Sin repartir'), h('span', { class: 'fc-sub' }, nC === null ? 'Likes y Sound All que no están en ninguna NS u OG' : nC + ' sin repartir')), icono('sigue')),
+      lineaUltima()];
   }
 
-  // ---- A ----
-  const CAT = { add: 'Se añadirían', duda: 'Dudosas', no: 'No están en Spotify', ya: 'Ya están', pend: 'Sin buscar', mano: 'Quitadas a mano' };
+  // ---- A y B: los pasos ----
+  const pasoDe = esB => ((esB ? S.planB : S.plan) ? 'confirmar' : (esB ? S.simB : S.sim) ? 'revisar' : (esB ? S.hechoB : S.hechoA) ? 'hecho' : 'comprobar');
+  const ORDEN = { revisar: 0, confirmar: 1, hecho: 2 };
+  // «Comprobar cambios»: simula y, si no queda nada que responder, prepara la confirmación (que tampoco envía nada).
+  function comprobar(f, fresca) {
+    const esB = f === 'b';
+    if (esB) S.hechoB = false; else S.hechoA = false;
+    if (S.vista !== f) ir(f);
+    return tarea(esB ? 'Simular Soundeo' : 'Simular', async p => {
+      const sim = esB ? await simulaB(p, !!fresca) : await simula(p, !!fresca);
+      if (sim && !sim.incompleta) trasComprobar(esB, sim);
+    });
+  }
+  function trasComprobar(esB, sim) {
+    const clave = esB ? 'simBFiltro' : 'simFiltro', rev = sim.unicas.filter(esRev).length;
+    if (rev) S[clave] = 'rev'; else if (S[clave] === 'rev') S[clave] = 'add';
+    if (rev || (esB && manoAbiertas(sim)) || porQueNoSinc(esB)) return; // hay algo que revisar, o no se puede preparar: se queda en «Revisar»
+    if (esB) preparaSincB(); else preparaSinc();
+    const plan = esB ? S.planB : S.plan;
+    // Si no hay nada que añadir ni que quitar, no hace falta confirmar nada: se queda en «Revisar» («todo al día»).
+    if (plan && !plan.filas.some(f => !f.bloqueo && (f.uris.length || (f.quita && f.quita.length)))) { if (esB) S.planB = null; else S.plan = null; }
+  }
+  // «Seguir a confirmar» = preparar la sincronización: enseña la pantalla de confirmar, con nada marcado.
+  const seguir = esB => (esB ? preparaSincB() : preparaSinc());
+  const cancela = esB => { if (esB) S.planB = null; else S.plan = null; pinta(); };
+  function confirmaSinc(esB) {
+    const antes = JSON.stringify(ultimaSinc() || null);
+    return tarea(TAREA_SINC, p => sincronizaSola(p, esB)).then(() => {
+      if (JSON.stringify(ultimaSinc() || null) !== antes) { if (esB) S.hechoB = true; else S.hechoA = true; }
+      pinta();
+    });
+  }
+  function pasos(paso, esB) {
+    const no = porQueNoSinc(esB);
+    const it = (k, t, accion, nombre) => {
+      const clase = 'paso' + (k === paso ? ' actual' : '') + (ORDEN[k] < ORDEN[paso] ? ' hecho' : '');
+      return h('li', { class: clase, 'aria-current': k === paso ? 'step' : null },
+        accion ? h('button', { type: 'button', 'aria-label': nombre, disabled: !!S.tarea, onclick: accion }, t) : h('span', null, t));
+    };
+    return h('ol', { class: 'pasos', 'aria-label': 'Pasos' },
+      it('revisar', 'Revisar', paso === 'confirmar' ? () => cancela(esB) : null, 'Volver a revisar'),
+      it('confirmar', 'Confirmar', paso === 'revisar' && !no ? () => seguir(esB) : null, 'Ir a confirmar'),
+      it('hecho', 'Hecho'));
+  }
+  const ultimaDe = esB => { const r = ultimaSinc(); return r && !!r.b === !!esB ? r : null; };
+  function vistaFlujo(esB) {
+    const paso = pasoDe(esB), sim = esB ? S.simB : S.sim, out = [];
+    const r = ultimaDe(esB), conRes = r && !(S.tarea && S.tarea.nombre === TAREA_SINC);
+    if (paso !== 'comprobar') out.push(pasos(paso, esB));
+    if (paso === 'hecho' && conRes) out.push(h('section', { class: 'bloque' }, bloqueResultado(r)));
+    if (paso === 'confirmar') {
+      const no = porQueNoSinc(esB), plan = esB ? S.planB : S.plan;
+      out.push(bandaCorte(), esB ? pantallaConfirmaB(plan, no) : pantallaConfirma(plan, no));
+      return out;
+    }
+    out.push(esB ? datosB(paso) : datosA(paso));
+    if (paso === 'revisar') {
+      if (esB) { const m = bloqueMano(sim); if (m) out.push(m); }
+      if (esB && S.mem) { const e = bloqueEstrellas(); if (e) out.push(e); }
+      out.push(bloqueLista(sim, esB ? 'simBFiltro' : 'simFiltro', esB), barraSeguir(esB));
+    } else {
+      if (esB && S.mem) { const e = bloqueEstrellas(); if (e) out.push(e); }
+      out.push(barraComprobar(esB));
+    }
+    if (paso !== 'hecho' && conRes) out.push(h('section', { class: 'bloque' }, bloqueResultado(r)));
+    return out;
+  }
+  function barraSeguir(esB) {
+    const no = porQueNoSinc(esB), soloLee = !!S.sp && !!S.db && !tieneEscritura();
+    if (soloLee) {
+      return h('div', { class: 'estado' }, 'En este dispositivo Spotify está conectado solo con permisos de lectura: aquí se puede comprobar, pero no sincronizar. Para sincronizar hay que volver a conectarlo: Spotify te enseñará los permisos nuevos (modificar tus playlists) y tendrás que aceptarlos.',
+        h('div', { class: 'acciones' }, botonReconecta()));
+    }
+    return h('div', { class: 'accion-fija' }, no && h('p', { class: 'accion-nota' }, no), boton('Seguir a confirmar', () => seguir(esB), 'principal', !!no));
+  }
+  function barraComprobar(esB) {
+    const listo = esB ? S.db && S.sp && !!((S.sx && S.sx.lista) || S.sxLlegada) : S.db && S.sp && S.xml;
+    return h('div', { class: 'accion-fija' }, boton('Comprobar cambios', () => comprobar(esB ? 'b' : 'a'), 'principal', !listo));
+  }
+  function datosA(paso) {
+    const listo = S.db && S.sp && S.xml, sim = S.sim;
+    const sinPareja = S.xml && S.lib ? S.xml.datos.delMapa.filter(pl => !mapaActual().mapa[pl.clave]).length : 0;
+    return h('section', { class: 'datos' },
+      paso === 'comprobar' && h('p', { class: 'nota' }, 'Compara las playlists New School y Old Gems de rekordbox con tus «NS -» y «OG -» de Spotify y te dice qué se añadiría. Comprobar no cambia nada en Spotify.'),
+      !listo && falta([!S.db && 'conectar Dropbox', !S.sp && 'conectar Spotify', !S.xml && 'elegir el XML de rekordbox']),
+      S.xml && h('p', { class: 'estado' }, 'XML de rekordbox: último cambio el ' + fechaHora(S.xml.fecha) + ' (comprobado a las ' + soloHora(S.xml.visto) + ').' +
+        (S.lib ? ' Spotify leído el ' + fechaHora(S.lib.leida) + (S.lib.lectura ? ': ' + textoLectura(S.lib.lectura) : '') + '.' : '')),
+      sinPareja > 0 && h('div', { class: 'estado mal' }, sinPareja + (sinPareja > 1 ? ' playlists' : ' playlist') + ' de rekordbox sin pareja en Spotify: no se sincroniza' + (sinPareja > 1 ? 'n' : '') + '. Elígela en el mapa o créala en Spotify y comprueba otra vez.',
+        h('div', { class: 'acciones' }, boton('Ver el mapa', () => ir('mapa'), 'mini sec'))),
+      listo && h('p', { class: 'nota', id: 'busq-hoy' }, 'Búsquedas nuevas en Spotify hoy: ' + usoDe(hoy()).busq + ' de ' + topeBusq() + ' como mucho.'),
+      bandaCorte(),
+      (sim || S.lib) && h('div', { class: 'acciones enlaces' },
+        sim && boton('Comprobar otra vez', () => comprobar('a'), 'enlace', !listo),
+        S.lib && boton('Comprobar releyendo Spotify', () => comprobar('a', true), 'enlace', !listo)));
+  }
+  function datosB(paso) {
+    const listo = S.db && S.sp, L = S.sx && S.sx.lista, av = L ? sxAvisos(L) : [], sim = S.simB, hay = !!(L || S.sxLlegada);
+    return h('section', { class: 'datos' },
+      paso === 'comprobar' && h('p', { class: 'nota' }, 'Tus favoritos (★) de Soundeo que estén en Spotify van a «Sound All» y, además, a «Sound Down» si ya los descargaste o a «Sound Try» si no. Comprobar no cambia nada. ',
+        ayuda('b-como', 'Cómo funciona')),
+      explica('b-como', 'La lista se lee en el iPhone. «Leer Soundeo» abre Soundeo en esta pestaña; allí el lector lee tus favoritos y tus descargas (en ese viaje solo lee) y te devuelve aquí con la lista, que se guarda en Dropbox para todos tus dispositivos. El lector se instala una vez, desde Más › Cuentas y ajustes. En Soundeo la app solo lee: lo único que puede cambiar allí es quitar la estrella de una canción, y solo de la que tú toques en Soundeo.'),
+      !listo && falta([!S.db && 'conectar Dropbox', !S.sp && 'conectar Spotify']),
+      S.sxLlegada && h('p', { class: 'estado mal', id: 'sx-llegada' }, 'Hay una lista recién leída (' + textoLista(S.sxLlegada.lista) + ') sin guardar en Dropbox.' + (S.db ? ' Guardándola…' : ' Conecta Dropbox en Más › Cuentas y ajustes para guardarla.')),
+      L ? h('p', { class: 'estado', id: 'sx-lista' }, 'Favoritos de Soundeo leídos el ' + fechaHora(L.t) + ': ' + textoLista(L) + '.' + (S.lib ? ' Spotify leído el ' + fechaHora(S.lib.leida) + '.' : ''))
+        : S.db && !S.sxLlegada && h('p', { class: 'estado', id: 'sx-lista' }, S.sxMirado ? 'Todavía no hay ninguna lista de Soundeo guardada: léela en el iPhone con «Leer Soundeo».' : 'Mirando en Dropbox si hay una lista de Soundeo…'),
+      av.length > 0 && h('p', { class: 'estado mal', id: 'sx-avisos' }, 'Ojo con esta lista: ' + av.join('; ') + '. Para simular y para añadir sirve; con una lista así la app no propone quitar nada.'),
+      listo && h('p', { class: 'nota', id: 'busq-hoy-b' }, 'Búsquedas nuevas en Spotify hoy: ' + usoDe(hoy()).busq + ' de ' + topeBusq() + ' como mucho.'),
+      bandaCorte(),
+      h('div', { class: 'acciones' + (hay ? ' enlaces' : '') },
+        boton('Leer Soundeo', leerSoundeo, hay ? 'enlace' : 'mini', !S.db),
+        S.db && boton('Mirar en Dropbox', () => sxMira(true), hay ? 'enlace' : 'mini sec'),
+        sim && boton('Comprobar otra vez', () => comprobar('b'), 'enlace', !listo || !hay),
+        S.lib && hay && boton('Comprobar releyendo Spotify', () => comprobar('b', true), 'enlace', !listo)));
+  }
+
+  // ---- la lista de canciones de una simulación (A o B) ----
+  const CAT = { rev: 'Por revisar', add: 'Se añadirían', duda: 'Dudosas', no: 'No están en Spotify', ya: 'Ya están', pend: 'Sin buscar', mano: 'Quitadas a mano' };
   function tira(c) {
     const total = c.ya + c.add + c.duda + c.no + (c.pend || 0);
     return h('div', { class: 'tira', role: 'img', 'aria-label': 'Ya están ' + c.ya + ', se añadirían ' + c.add + ', dudosas ' + c.duda + ', no están ' + c.no + (c.pend ? ', sin buscar ' + c.pend : '') },
@@ -2530,7 +2723,46 @@
     }
     return h('li', { class: 'fila cat-' + u.estado }, h('div', { class: 'fila-cuerpo' }, cab, cuerpo));
   }
-  // ---- A: sincronizar ----
+  /* La lista de una simulación, de A o de B: recuento, las listas y sus filas. «clave» dice dónde se guarda la lista
+     que se está viendo (S.simFiltro o S.simBFiltro). «Por revisar» (rev) junta las dudosas y las seguras con aviso. */
+  function bloqueLista(sim, clave, esB) {
+    const c = cuenta(sim), rev = sim.unicas.filter(esRev);
+    c.rev = rev.length;
+    if (S[clave] === 'pend' && !c.pend) S[clave] = 'add'; // la lista «Sin buscar» solo existe mientras haya alguna
+    if (S[clave] === 'rev' && !c.rev) S[clave] = 'add';
+    const filtro = S[clave], cosa = esB ? 'tu favorito' : 'tu archivo';
+    let lista, conAviso = 0, filas;
+    if (filtro === 'rev') {
+      const dud = rev.filter(u => u.estado === 'duda'), avi = porRiesgo(rev.filter(u => u.estado === 'add'));
+      lista = dud.concat(avi);
+      filas = [dud.length && h('li', { class: 'corte' }, 'Dudosas: ' + dud.length), dud.map(filaSim), avi.length && h('li', { class: 'corte' }, 'Con aviso: ' + avi.length), avi.map(filaSim)];
+    } else if (filtro === 'add') {
+      lista = porRiesgo(sim.unicas.filter(u => u.estado === 'add'));
+      conAviso = lista.filter(u => riesgoDe(u) > 0).length;
+      filas = lista.map(filaSim);
+      if (conAviso && conAviso < lista.length) filas.splice(conAviso, 0, h('li', { class: 'corte' }, 'Sin aviso: ' + (lista.length - conAviso)));
+      if (conAviso) filas.unshift(h('li', { class: 'corte' }, 'Con aviso: ' + conAviso));
+    } else { lista = sim.unicas.filter(u => u.estado === filtro); filas = lista.map(filaSim); }
+    return h('section', { class: 'bloque' },
+      h('h2', null, 'Canciones'),
+      h('p', { class: sim.incompleta ? 'estado mal' : 'nota' }, (sim.incompleta ? 'Simulación incompleta (' + sim.hechas + ' de ' + sim.unicas.length + '). ' : '') +
+        (esB ? favoritos(sim.unicas.length) + ' de Soundeo' : canciones(sim.unicas.length) + ' distintas en rekordbox') + '. Simulación del ' + fechaHora(sim.fecha) + ': no se ha cambiado nada en Spotify.' +
+        (c.mano ? ' ' + (c.mano === 1 ? 'Uno no sale en las listas de abajo: lo quitaste' : c.mano + ' no salen en las listas de abajo: los quitaste') + ' a mano de Spotify (ver «Quitadas a mano»).' : '')),
+      c.pend > 0 && h('p', { class: 'estado mal', id: 'tope-aviso' }, canciones(c.pend) + ' sin buscar: hoy se ha llegado al tope de ' + topeBusq() + ' búsquedas nuevas. Lo buscado queda guardado; simula otro día y la app sigue con ellas.' + (esB ? '' : ' Lo demás se puede sincronizar ya.')),
+      tira(c),
+      h('div', { class: 'filtros', role: 'tablist' }, (c.rev ? ['rev'] : []).concat(['add', 'duda', 'no', 'ya'], c.pend ? ['pend'] : []).map(k =>
+        h('button', { class: 'filtro cat-' + k + (filtro === k ? ' activo' : ''), type: 'button', role: 'tab', 'aria-selected': filtro === k ? 'true' : 'false', onclick: () => { S[clave] = k; pinta(); } },
+          h('span', { class: 'filtro-num' }, String(c[k])), CAT[k]))),
+      filtro === 'rev' && lista.length > 0 && h('p', { class: 'nota' }, 'Lo que no respondas se queda así: una dudosa sin respuesta no se añade y una con aviso sí, salvo que digas «No es».'),
+      filtro === 'duda' && lista.length > 0 && h('p', { class: 'nota' }, '«Añadir» guarda tu respuesta y pasa la canción a «Se añadirían»; no cambia nada en Spotify hasta que sincronices. «No es» descarta esa candidata. «Ninguna es» las descarta todas y deja de preguntar por esa canción.'),
+      filtro === 'add' && lista.length > 0 && h('p', { class: 'nota' }, (conAviso ? 'Arriba van las ' + conAviso + ' que llevan aviso; primero las que en Spotify duran más que ' + cosa + ', que es lo menos habitual. ' : '') +
+        '«No es» descarta esa canción de Spotify para ' + cosa + ': se recuerda y se puede deshacer.'),
+      filtro === 'ya' && lista.length > 0 && h('p', { class: 'nota' }, '«No es» sirve si la que está en la playlist no es la tuya: deja de contar como que ya está.'),
+      filtro === 'no' && lista.length > 0 && h('p', { class: 'nota' }, 'Se vuelven a buscar de vez en cuando (cada dos o tres semanas), no en cada simulación: así se gastan pocas peticiones a Spotify.'),
+      lista.length ? h('ul', { class: 'lista' }, filas) : h('p', { class: 'estado' }, 'Nada en esta lista.'));
+  }
+
+  // ---- confirmar y resultado ----
   function bloqueResultado(r) {
     const rs = resumenSinc(r);
     return h('div', { class: 'estado ' + rs.clase, id: 'sinc-res' },
@@ -2548,8 +2780,8 @@
     const nCanc = marc.reduce((n, f) => n + f.uris.length, 0), g = gastoDe(marc);
     const marca = (f, v) => { if (v && !f.bloqueo) plan.marcadas[f.clave] = true; else delete plan.marcadas[f.clave]; };
     return h('div', { class: 'estado confirma', id: 'sinc-conf' },
-      h('div', { class: 'fila-titulo' }, 'Marca las playlists en las que quieres que se añadan canciones'),
-      h('div', { class: 'fila-sub' }, 'XML de rekordbox: último cambio el ' + fechaHora(S.xml.fecha) + '. Simulación del ' + fechaHora(S.sim.fecha) + '. Spotify leído el ' + fechaHora(S.lib.leida) + '.'),
+      h('div', { class: 'fila-titulo confirma-tit' }, 'Marca las playlists en las que quieres que se añadan canciones'),
+      h('div', { class: 'fila-sub' }, 'Nada viene marcado. XML de rekordbox: último cambio el ' + fechaHora(S.xml.fecha) + '. Simulación del ' + fechaHora(S.sim.fecha) + '. Spotify leído el ' + fechaHora(S.lib.leida) + '.'),
       h('ul', { class: 'lista plan' }, plan.filas.map((f, i) => {
         const idc = 'marca-' + i, puesta = plan.marcadas[f.clave] === true && !f.bloqueo, avisos = f.lineas.filter(l => l.riesgo > 0).length;
         const lineas = f.lineas.map((l, k) => ({ l, k })).sort((a, b) => (b.l.riesgo - a.l.riesgo) || (a.k - b.k)).map(x => x.l);
@@ -2572,181 +2804,17 @@
       h('div', { class: 'fila-titulo', id: 'sinc-total' }, marc.length
         ? 'Marcadas: ' + nPlaylists(marc.length) + ', ' + canciones(nCanc) + '. Gasta ' + g.escr + (g.escr === 1 ? ' escritura' : ' escrituras') + ' y unas ' + g.lect + ' lecturas de Spotify.'
         : 'Ninguna playlist marcada: no se envía nada.'),
-      h('ul', { class: 'plan-canc' },
+      h('div', { class: 'confirma-ayuda' }, ayuda('conf-a', 'Qué pasa al confirmar')),
+      explica('conf-a', h('ul', { class: 'plan-canc' },
         h('li', null, 'Antes de escribir se guarda una copia en Dropbox. Si no se guarda, no se escribe.'),
         h('li', null, 'Cada playlist se relee de Spotify justo antes de escribir en ella. Si no es idéntica a la que vio la simulación, no se toca.'),
         h('li', null, 'Las canciones se añaden al final, en el orden de rekordbox, en lotes de hasta ' + MAX_LOTE + '. Tras cada lote se relee la playlist y se compara.'),
         h('li', null, 'Una escritura no se repite nunca. Si algo falla, no cuadra o no se sabe si llegó, la sincronización se para y dice lo que hay.'),
-        h('li', null, 'Si más adelante quitas a mano en Spotify una canción que añadió la app y sigue en rekordbox, la siguiente sincronización la volvería a proponer: para evitarlo, márcala con «No es» en «Se añadirían».')),
+        h('li', null, 'Si más adelante quitas a mano en Spotify una canción que añadió la app y sigue en rekordbox, la siguiente sincronización la volvería a proponer: para evitarlo, márcala con «No es» en «Se añadirían».'))),
       no && h('div', { class: 'mal' }, no),
-      h('div', { class: 'acciones' },
-        boton(marc.length ? 'Confirmar: añadir ' + canciones(nCanc) + ' a ' + nPlaylists(marc.length) : 'Confirmar', () => tarea(TAREA_SINC, sincronizaSola), '', !marc.length || !!no),
-        boton('Cancelar', () => { S.plan = null; pinta(); }, 'sec')));
-  }
-  function bloqueSinc() {
-    const no = porQueNoSinc(), soloLee = !!S.sp && !!S.db && !tieneEscritura();
-    let cuerpo;
-    if (soloLee) {
-      cuerpo = h('div', { class: 'estado' }, 'En este dispositivo Spotify está conectado solo con permisos de lectura: aquí se puede simular, pero no sincronizar. Para sincronizar hay que volver a conectarlo: Spotify te enseñará los permisos nuevos (modificar tus playlists) y tendrás que aceptarlos.',
-        h('div', { class: 'acciones' }, botonReconecta()));
-    } else if (S.plan) cuerpo = pantallaConfirma(S.plan, no);
-    else {
-      cuerpo = [no && h('p', { class: 'estado' }, no),
-        h('div', { class: 'acciones' }, boton('Preparar la sincronización (no envía nada)', preparaSinc, '', !!no))];
-    }
-    return h('section', { class: 'bloque' },
-      h('h2', null, 'Sincronizar: añadir a Spotify'),
-      h('p', { class: 'nota' }, 'Añade a tus playlists «NS -» y «OG -» las canciones que la simulación da como «se añadirían». Solo añade: no quita, no reordena y no toca los likes ni ninguna otra playlist. Nada sale hacia Spotify hasta que marcas playlists y confirmas.'),
-      ultimaSinc() && !(S.tarea && S.tarea.nombre === TAREA_SINC) && bloqueResultado(ultimaSinc()),
-      cuerpo);
-  }
-  function vistaA() {
-    const listo = S.db && S.sp && S.xml;
-    const out = [];
-    out.push(h('section', { class: 'bloque' },
-      h('h2', null, 'rekordbox a Spotify: simular'),
-      h('p', { class: 'nota' }, 'Compara las playlists New School y Old Gems de rekordbox con sus playlists «NS -» y «OG -» de Spotify y enseña qué se añadiría. Simular no cambia nada en Spotify.'),
-      !listo && h('p', { class: 'estado mal' }, 'Falta: ' + [!S.db && 'conectar Dropbox', !S.sp && 'conectar Spotify', !S.xml && 'elegir el XML de rekordbox'].filter(Boolean).join(', ') + '. Se hace en Cuentas.'),
-      S.xml && h('p', { class: 'estado' }, 'XML de rekordbox: último cambio el ' + fechaHora(S.xml.fecha) + ' (comprobado a las ' + soloHora(S.xml.visto) + ').' +
-        (S.lib ? ' Spotify leído el ' + fechaHora(S.lib.leida) + (S.lib.lectura ? ': ' + textoLectura(S.lib.lectura) : '') + '.' : '')),
-      listo && h('p', { class: 'nota', id: 'busq-hoy' }, 'Búsquedas nuevas en Spotify hoy: ' + usoDe(hoy()).busq + ' de ' + topeBusq() + ' como mucho. El tope se cambia en Cuentas.'),
-      bandaCorte(),
-      h('div', { class: 'acciones' },
-        boton(S.sim ? 'Simular otra vez' : 'Simular', () => tarea('Simular', p => simula(p, false)), '', !listo),
-        S.lib && boton('Simular leyendo Spotify de nuevo', () => tarea('Simular', p => simula(p, true)), 'sec', !listo),
-        !S.lib && listo && boton('Leer Spotify para ver el mapa', () => tarea('Leer Spotify', p => leeBiblioteca(p)), 'sec'))));
-    out.push(bloqueSinc());
-
-    if (S.xml && S.lib) {
-      const m = mapaActual(), propias = S.lib.playlists.filter(p => p.propia), filasSim = S.sim ? porPlaylist(S.sim) : null;
-      const sinPareja = S.xml.datos.delMapa.filter(pl => !m.mapa[pl.clave]);
-      out.push(h('section', { class: 'bloque' },
-        h('h2', null, 'Mapa de playlists'),
-        sinPareja.length ? h('p', { class: 'estado mal' }, sinPareja.length + ' playlist' + (sinPareja.length > 1 ? 's' : '') + ' de rekordbox sin pareja en Spotify. Elige una abajo, o créala en Spotify con el nombre que se indica y vuelve a simular.') : h('p', { class: 'estado ok' }, 'Las ' + S.xml.datos.delMapa.length + ' playlists de rekordbox tienen pareja en Spotify.'),
-        h('ul', { class: 'lista mapa' }, S.xml.datos.delMapa.map(pl => {
-          const act = m.mapa[pl.clave], f = filasSim && filasSim.find(x => x.pl.clave === pl.clave);
-          const sel = h('select', { 'aria-label': 'Playlist de Spotify para ' + pl.nombre, disabled: !!S.tarea || !S.mem, onchange: e => {
-            const v = e.target.value;
-            S.mem.mapa[pl.clave] = { id: v === '' ? null : v, t: Date.now() };
-            memToca(); S.sim = null; S.c = null; S.plan = null; pinta();
-          } },
-            h('option', { value: '', selected: !act }, 'Sin pareja' + (act ? '' : ' (esperada: ' + C.nombreDestino(pl) + ')')),
-            propias.map(p => h('option', { value: p.id, selected: !!act && act.id === p.id }, p.nombre)));
-          return h('li', { class: 'fila' + (act ? '' : ' cat-no') }, h('div', { class: 'fila-cuerpo' },
-            h('div', { class: 'fila-titulo' }, (pl.grupo === 'OG' ? 'Old Gems / ' : 'New School / ') + pl.nombre, h('span', { class: 'dur' }, canciones(pl.ids.length))),
-            h('div', { class: 'mapa-sel' }, sel, m.ambiguas.indexOf(pl.clave) >= 0 && h('span', { class: 'fila-nota' }, 'Hay varias con ese nombre: elige una.')),
-            f && [tira(f), h('div', { class: 'fila-sub' }, 'Ya están ' + f.ya + ', se añadirían ' + f.add + ', dudosas ' + f.duda + ', no están ' + f.no + (f.pend ? ', sin buscar ' + f.pend : '') + '.')]));
-        }))));
-    }
-    if (S.sim) out.push(bloqueLista(S.sim, 'simFiltro', false));
-    return out;
-  }
-
-  /* El resultado de una simulación, de A o de B: recuento, las listas y sus filas. «clave» dice dónde se guarda
-     la lista que se está viendo (S.simFiltro o S.simBFiltro). */
-  function bloqueLista(sim, clave, esB) {
-    const c = cuenta(sim);
-    if (S[clave] === 'pend' && !c.pend) S[clave] = 'add'; // la lista «Sin buscar» solo existe mientras haya alguna
-    const filtro = S[clave], cosa = esB ? 'tu favorito' : 'tu archivo';
-    let lista = sim.unicas.filter(u => u.estado === filtro);
-    let conAviso = 0, filas;
-    if (filtro === 'add') {
-      lista = porRiesgo(lista);
-      conAviso = lista.filter(u => riesgoDe(u) > 0).length;
-      filas = lista.map(filaSim);
-      if (conAviso && conAviso < lista.length) filas.splice(conAviso, 0, h('li', { class: 'corte' }, 'Sin aviso: ' + (lista.length - conAviso)));
-      if (conAviso) filas.unshift(h('li', { class: 'corte' }, 'Con aviso: ' + conAviso));
-    } else filas = lista.map(filaSim);
-    return h('section', { class: 'bloque' },
-      h('h2', null, 'Resultado'),
-      h('p', { class: 'estado' + (sim.incompleta ? ' mal' : '') }, (sim.incompleta ? 'Simulación incompleta (' + sim.hechas + ' de ' + sim.unicas.length + '). ' : '') +
-        (esB ? favoritos(sim.unicas.length) + ' de Soundeo' : canciones(sim.unicas.length) + ' distintas en rekordbox') + '. Simulación del ' + fechaHora(sim.fecha) + ': no se ha cambiado nada en Spotify.' +
-        (c.mano ? ' ' + (c.mano === 1 ? 'Uno no sale en las listas de abajo: lo quitaste' : c.mano + ' no salen en las listas de abajo: los quitaste') + ' a mano de Spotify (ver «Quitadas a mano»).' : '')),
-      c.pend > 0 && h('p', { class: 'estado mal', id: 'tope-aviso' }, canciones(c.pend) + ' sin buscar: hoy se ha llegado al tope de ' + topeBusq() + ' búsquedas nuevas. Lo buscado queda guardado; simula otro día y la app sigue con ellas.' + (esB ? '' : ' Lo demás se puede sincronizar ya.')),
-      tira(c),
-      h('div', { class: 'filtros', role: 'tablist', css: c.pend ? { 'grid-template-columns': 'repeat(5, 1fr)' } : null }, ['add', 'duda', 'no', 'ya'].concat(c.pend ? ['pend'] : []).map(k =>
-        h('button', { class: 'filtro cat-' + k + (filtro === k ? ' activo' : ''), type: 'button', role: 'tab', 'aria-selected': filtro === k ? 'true' : 'false', onclick: () => { S[clave] = k; pinta(); } },
-          h('span', { class: 'filtro-num' }, String(c[k])), CAT[k]))),
-      filtro === 'duda' && lista.length > 0 && h('p', { class: 'nota' }, '«Añadir» guarda tu respuesta y pasa la canción a «Se añadirían»; no cambia nada en Spotify hasta que sincronices. «No es» descarta esa candidata. «Ninguna es» las descarta todas y deja de preguntar por esa canción.'),
-      filtro === 'add' && lista.length > 0 && h('p', { class: 'nota' }, (conAviso ? 'Arriba van las ' + conAviso + ' que llevan aviso; primero las que en Spotify duran más que ' + cosa + ', que es lo menos habitual. ' : '') +
-        '«No es» descarta esa canción de Spotify para ' + cosa + ': se recuerda y se puede deshacer.'),
-      filtro === 'ya' && lista.length > 0 && h('p', { class: 'nota' }, '«No es» sirve si la que está en la playlist no es la tuya: deja de contar como que ya está.'),
-      filtro === 'no' && lista.length > 0 && h('p', { class: 'nota' }, 'Se vuelven a buscar de vez en cuando (cada dos o tres semanas), no en cada simulación: así se gastan pocas peticiones a Spotify.'),
-      lista.length ? h('ul', { class: 'lista' }, filas) : h('p', { class: 'estado' }, 'Nada en esta lista.'));
-  }
-  // El mapa de las tres playlists de Soundeo (se ve en B y en C). «filas»: recuento de la simulación de B, si la hay.
-  function bloqueMapaSoundeo(filas) {
-    const s = soundeoActual(), propias = S.lib.playlists.filter(p => p.propia);
-    return h('section', { class: 'bloque' },
-      h('h2', null, 'Playlists de Soundeo'),
-      h('ul', { class: 'lista mapa' }, SOUNDEO.map(([k, nombre]) => h('li', { class: 'fila' + (s[k] ? '' : ' cat-no') }, h('div', { class: 'fila-cuerpo' },
-        h('div', { class: 'fila-titulo' }, nombre, s[k] && h('span', { class: 'dur' }, canciones(s[k].items.length))),
-        h('div', { class: 'mapa-sel' }, h('select', { 'aria-label': 'Playlist de Spotify para ' + nombre, disabled: !!S.tarea, onchange: e => { S.mem.soundeo[k] = { id: e.target.value || null, t: Date.now() }; memToca(); S.simB = null; S.planB = null; if (S.lib && (S.vista === 'c' || S.c)) calculaC(); pinta(); } },
-          h('option', { value: '', selected: !s[k] }, 'Sin pareja'),
-          propias.map(p => h('option', { value: p.id, selected: !!s[k] && s[k].id === p.id }, p.nombre))),
-          !s[k] && filas && h('span', { class: 'fila-nota' }, 'No encuentro esta playlist en tu Spotify: créala vacía con ese nombre o elige otra.')),
-        filas && filas[k] && [tira(filas[k]), h('div', { class: 'fila-sub' }, 'Ya están ' + filas[k].ya + ', se añadirían ' + filas[k].add + ', dudosas ' + filas[k].duda + ', no están ' + filas[k].no + (filas[k].pend ? ', sin buscar ' + filas[k].pend : '') + (filas[k].mano ? ', quitadas a mano ' + filas[k].mano : '') + '.')])))));
-  }
-
-  // ---- B ----
-  function vistaB() {
-    const listo = S.db && S.sp;
-    const out = [], L = S.sx && S.sx.lista, av = L ? sxAvisos(L) : [];
-    out.push(h('section', { class: 'bloque' },
-      h('h2', null, 'Soundeo a Spotify: simular'),
-      h('p', { class: 'nota' }, 'Tus favoritos (★) de Soundeo que estén en Spotify van a «Sound All» y, además, a «Sound Down» si ya los descargaste o a «Sound Try» si no. Simular no cambia nada en Spotify, y en Soundeo la app solo lee (lo único que puede cambiar allí es quitar la estrella de una canción, y solo de la que tú toques en Soundeo).'),
-      !listo && h('p', { class: 'estado mal' }, 'Falta: ' + [!S.db && 'conectar Dropbox', !S.sp && 'conectar Spotify'].filter(Boolean).join(', ') + '. Se hace en Cuentas.'),
-      S.sxLlegada && h('p', { class: 'estado mal', id: 'sx-llegada' }, 'Hay una lista recién leída (' + textoLista(S.sxLlegada.lista) + ') sin guardar en Dropbox.' + (S.db ? ' Guardándola…' : ' Conecta Dropbox en Cuentas para guardarla.')),
-      L ? h('p', { class: 'estado', id: 'sx-lista' }, 'Favoritos de Soundeo leídos el ' + fechaHora(L.t) + ': ' + textoLista(L) + '.' + (S.lib ? ' Spotify leído el ' + fechaHora(S.lib.leida) + '.' : ''))
-        : S.db && !S.sxLlegada && h('p', { class: 'estado', id: 'sx-lista' }, S.sxMirado ? 'Todavía no hay ninguna lista de Soundeo guardada.' : 'Mirando en Dropbox si hay una lista de Soundeo…'),
-      av.length > 0 && h('p', { class: 'estado mal', id: 'sx-avisos' }, 'Ojo con esta lista: ' + av.join('; ') + '. Para simular y para añadir sirve; con una lista así la app no propone quitar nada.'),
-      h('p', { class: 'nota' }, 'La lista se lee en el iPhone. «Leer Soundeo» abre Soundeo en esta pestaña; allí el lector lee tus favoritos y tus descargas (en ese viaje solo lee) y te devuelve aquí con la lista, que se guarda en Dropbox para todos tus dispositivos. El lector se instala una vez, desde Cuentas.'),
-      listo && h('p', { class: 'nota', id: 'busq-hoy-b' }, 'Búsquedas nuevas en Spotify hoy: ' + usoDe(hoy()).busq + ' de ' + topeBusq() + ' como mucho. El tope se cambia en Cuentas.'),
-      bandaCorte(),
-      h('div', { class: 'acciones' },
-        boton(S.simB ? 'Simular otra vez' : 'Simular', () => tarea('Simular Soundeo', p => simulaB(p, false)), '', !listo || !(L || S.sxLlegada)),
-        S.lib && boton('Simular leyendo Spotify de nuevo', () => tarea('Simular Soundeo', p => simulaB(p, true)), 'sec', !listo || !(L || S.sxLlegada)),
-        boton('Leer Soundeo', leerSoundeo, 'sec', !S.db),
-        S.db && boton('Mirar en Dropbox', () => sxMira(true), 'sec'))));
-    { const e = S.mem && bloqueEstrellas(); if (e) out.push(e); }
-    out.push(bloqueSincB());
-    if (S.lib && S.mem) out.push(bloqueMapaSoundeo(S.simB ? porPlaylistB(S.simB) : null));
-    if (S.simB) { const m = bloqueMano(S.simB); if (m) out.push(m); }
-    if (S.simB) out.push(bloqueLista(S.simB, 'simBFiltro', true));
-    return out;
-  }
-  // ---- B: quitar estrellas en Soundeo ----
-  function bloqueEstrellas() {
-    const marc = sxMarcadas(), v = S.sxViaje && typeof S.sxViaje.t === 'number' && typeof S.sxViaje.pedidas === 'number' ? S.sxViaje : null;
-    if (!marc.length && !v) return null;
-    const van = Math.min(marc.length, C.SX_MAX_QUITA);
-    return h('section', { class: 'bloque', id: 'sx-estrellas' },
-      h('h2', null, 'Quitar ★ en Soundeo'),
-      h('p', { class: 'nota' }, 'Los favoritos que has marcado con «Quitar ★» en «Quitadas a mano». La estrella se quita en Soundeo, en el iPhone (donde está el lector): el botón te lleva allí y el lector te enseña estas canciones con su nombre; la estrella solo se le quita a la que toques allí, una a una. La app nunca da estrellas, no descarga y no toca nada más de Soundeo.'),
-      v && h('p', { class: 'estado' + (v.completa && v.quitadas ? '' : ' mal'), id: 'sx-viaje' }, 'Último viaje (' + fechaHora(v.t) + '): ' + textoViaje(v).replace(/^Viaje a Soundeo para quitar ★( \([^)]*\))?: /, '')),
-      marc.length > 0 && h('ul', { class: 'lista', id: 'sx-marcadas' }, marc.map(m => h('li', { class: 'fila' }, h('div', { class: 'fila-cuerpo' },
-        h('div', { class: 'fila-titulo' }, m.texto),
-        h('div', { class: 'fila-acc' }, boton('Desmarcar', () => tarea('Desmarcar ★', () => marcaEstrella(m.id, m.texto, false)), 'mini sec')))))),
-      marc.length > C.SX_MAX_QUITA && h('p', { class: 'estado' }, 'En cada viaje caben ' + C.SX_MAX_QUITA + ': irán las ' + C.SX_MAX_QUITA + ' primeras y las demás, en otro viaje.'),
-      marc.length > 0 && h('div', { class: 'acciones' }, boton('Ir a Soundeo a quitar ★ (' + van + ')', irAQuitarEstrellas, '', !S.db)));
-  }
-  // ---- B: sincronizar ----
-  function bloqueSincB() {
-    const no = porQueNoSinc(true), soloLee = !!S.sp && !!S.db && !tieneEscritura();
-    let cuerpo;
-    if (soloLee) {
-      cuerpo = h('div', { class: 'estado' }, 'En este dispositivo Spotify está conectado solo con permisos de lectura: aquí se puede simular, pero no sincronizar. Para sincronizar hay que volver a conectarlo en Cuentas.',
-        h('div', { class: 'acciones' }, botonReconecta()));
-    } else if (S.planB) cuerpo = pantallaConfirmaB(S.planB, no);
-    else {
-      cuerpo = [no && h('p', { class: 'estado' }, no),
-        h('div', { class: 'acciones' }, boton('Preparar la sincronización de Soundeo (no envía nada)', preparaSincB, '', !!no))];
-    }
-    return h('section', { class: 'bloque' },
-      h('h2', null, 'Sincronizar: añadir y quitar en Spotify'),
-      h('p', { class: 'nota' }, 'Añade a «Sound All», «Sound Down» y «Sound Try» los favoritos que la simulación da como «se añadirían» y, si lo marcas canción a canción, quita de ellas lo que ya no toca: de Sound Try lo que has descargado y de las tres lo que ya no es favorito. Solo quita canciones que la app tiene apuntadas como pareja de un favorito tuyo. No toca los likes ni ninguna otra playlist, y nada sale hacia Spotify hasta que marcas y confirmas.'),
-      ultimaSinc() && !(S.tarea && S.tarea.nombre === TAREA_SINC) && bloqueResultado(ultimaSinc()),
-      cuerpo);
+      h('div', { class: 'acciones accion-fija' },
+        boton(marc.length ? 'Confirmar: añadir ' + canciones(nCanc) + ' a ' + nPlaylists(marc.length) : 'Confirmar', () => confirmaSinc(false), 'principal', !marc.length || !!no),
+        boton('Cancelar', () => cancela(false), 'sec')));
   }
   /* La pantalla de confirmación de B. Añadir se marca por playlist; quitar, canción a canción, cada una con su
      motivo. Nada viene marcado. Lo que se ve aquí es lo que sale: al confirmar se vuelve a comprobar que coincide
@@ -2760,8 +2828,8 @@
     plan.filas.forEach(f => f.lineasQ.forEach(l => { if (l.motivo === 'sin-estrella') sinE.add(l.uri); }));
     const muchas = sinE.size >= 5 && sinE.size * 4 > nReg;
     return h('div', { class: 'estado confirma', id: 'sincb-conf' },
-      h('div', { class: 'fila-titulo' }, 'Marca lo que quieres que se haga en las playlists de Soundeo'),
-      h('div', { class: 'fila-sub' }, 'Favoritos de Soundeo leídos el ' + fechaHora(sim.listaT) + '. Simulación del ' + fechaHora(sim.fecha) + '. Spotify leído el ' + fechaHora(S.lib.leida) + '.'),
+      h('div', { class: 'fila-titulo confirma-tit' }, 'Marca lo que quieres que se haga en las playlists de Soundeo'),
+      h('div', { class: 'fila-sub' }, 'Nada viene marcado. Favoritos de Soundeo leídos el ' + fechaHora(sim.listaT) + '. Simulación del ' + fechaHora(sim.fecha) + '. Spotify leído el ' + fechaHora(S.lib.leida) + '.'),
       !sim.quitarVale && h('div', { class: 'fila-nota', id: 'sincb-sinquitar' }, 'Esta vez no se propone quitar nada: ' + ((S.sx && sxAvisos(S.sx.lista).join('; ')) || 'la lista de Soundeo no vale para eso') + '. Solo se añade.'),
       muchas && h('div', { class: 'mal', id: 'sincb-muchas' }, 'Ojo: ' + sinE.size + ' canciones saldrían por «ya no es favorita en Soundeo», más de la cuarta parte de las ' + nReg + ' que la app tiene apuntadas. Si no has quitado tantas estrellas, puede que Soundeo no haya dado la lista entera: pulsa «Leer Soundeo» otra vez antes de marcar nada.'),
       h('ul', { class: 'lista plan' }, plan.filas.map((f, i) => {
@@ -2802,22 +2870,41 @@
       h('div', { class: 'fila-titulo', id: 'sincb-total' }, marc.length
         ? 'Marcado: añadir ' + canciones(nAdd) + ' y quitar ' + nQ + ', en ' + nPlaylists(marc.length) + '. Gasta ' + g.escr + (g.escr === 1 ? ' escritura' : ' escrituras') + ' y unas ' + g.lect + ' lecturas de Spotify.'
         : 'Nada marcado: no se envía nada.'),
-      h('ul', { class: 'plan-canc' },
+      h('div', { class: 'confirma-ayuda' }, ayuda('conf-b', 'Qué pasa al confirmar')),
+      explica('conf-b', h('ul', { class: 'plan-canc' },
         h('li', null, 'Antes de escribir se guarda una copia en Dropbox con las playlists tal como están. Si no se guarda, no se escribe.'),
         h('li', null, 'Cada playlist se relee de Spotify justo antes de tocarla. Si no es idéntica a la que vio la simulación, no se toca.'),
         h('li', null, 'Primero se añade (al final, de tu favorito más antiguo al más nuevo) y después se quita. Tras cada paso se relee la playlist y se compara.'),
         h('li', null, 'Solo se quita lo que marcas aquí, canción a canción, y solo canciones que la app tiene apuntadas como pareja de un favorito tuyo: las que añadió ella y las que ya estaban y emparejó (de estas lo dice). Si una está repetida en la playlist, salen todas sus copias.'),
-        h('li', null, 'Una petición no se repite nunca. Si algo falla, no cuadra o no se sabe si llegó, la sincronización se para y dice lo que hay.')),
+        h('li', null, 'Una petición no se repite nunca. Si algo falla, no cuadra o no se sabe si llegó, la sincronización se para y dice lo que hay.'))),
       no && h('div', { class: 'mal' }, no),
-      h('div', { class: 'acciones' },
-        boton(marc.length ? 'Confirmar: añadir ' + nAdd + ' y quitar ' + nQ : 'Confirmar', () => tarea(TAREA_SINC, p => sincronizaSola(p, true)), '', !marc.length || !!no),
-        boton('Cancelar', () => { S.planB = null; pinta(); }, 'sec')));
+      h('div', { class: 'acciones accion-fija' },
+        boton(marc.length ? 'Confirmar: añadir ' + nAdd + ' y quitar ' + nQ : 'Confirmar', () => confirmaSinc(true), 'principal', !marc.length || !!no),
+        boton('Cancelar', () => cancela(true), 'sec')));
+  }
+
+  // ---- B: quitar estrellas en Soundeo y lo quitado a mano ----
+  function bloqueEstrellas() {
+    const marc = sxMarcadas(), v = S.sxViaje && typeof S.sxViaje.t === 'number' && typeof S.sxViaje.pedidas === 'number' ? S.sxViaje : null;
+    if (!marc.length && !v) return null;
+    const van = Math.min(marc.length, C.SX_MAX_QUITA);
+    return h('section', { class: 'bloque', id: 'sx-estrellas' },
+      h('h2', null, 'Quitar ★ en Soundeo'),
+      h('p', { class: 'nota' }, 'Los que has marcado con «Quitar ★». La estrella se quita en Soundeo, en el iPhone: el botón te lleva allí y la estrella solo se le quita a la que toques allí, una a una. ',
+        ayuda('estrellas', 'Más')),
+      explica('estrellas', 'El lector de Soundeo te enseña estas canciones con su nombre. La app nunca da estrellas, no descarga y no toca nada más de Soundeo. Al volver, comprueba otra vez: lo que haya perdido la estrella sale para quitar de las playlists de Soundeo donde siga.'),
+      v && h('p', { class: 'estado' + (v.completa && v.quitadas ? '' : ' mal'), id: 'sx-viaje' }, 'Último viaje (' + fechaHora(v.t) + '): ' + textoViaje(v).replace(/^Viaje a Soundeo para quitar ★( \([^)]*\))?: /, '')),
+      marc.length > 0 && h('ul', { class: 'lista', id: 'sx-marcadas' }, marc.map(m => h('li', { class: 'fila' }, h('div', { class: 'fila-cuerpo' },
+        h('div', { class: 'fila-titulo' }, m.texto),
+        h('div', { class: 'fila-acc' }, boton('Desmarcar', () => tarea('Desmarcar ★', () => marcaEstrella(m.id, m.texto, false)), 'mini sec')))))),
+      marc.length > C.SX_MAX_QUITA && h('p', { class: 'estado' }, 'En cada viaje caben ' + C.SX_MAX_QUITA + ': irán las ' + C.SX_MAX_QUITA + ' primeras y las demás, en otro viaje.'),
+      marc.length > 0 && h('div', { class: 'acciones' }, boton('Ir a Soundeo a quitar ★ (' + van + ')', irAQuitarEstrellas, '', !S.db)));
   }
   // Lo que él quitó a mano de una playlist de Soundeo: no se vuelve a añadir, y aquí decide qué hacer con cada una.
   const AYUDA_MANO = {
     noes: '«No es»: la app emparejó mal. Conservas la estrella en Soundeo; esa canción de Spotify queda descartada para este favorito, la app busca otra pareja y, si la descartada sigue en otra de las tres playlists, te propondrá quitarla.',
     asi: '«Dejarla así»: la pareja era buena, pero no la quieres en esa playlist. Conservas la estrella, la canción no vuelve a esa playlist y no se te pregunta más.',
-    estrella: '«Quitar ★»: ya no te gusta. Aquí solo se marca; la estrella se quita en Soundeo, en el iPhone, con «Ir a Soundeo a quitar ★» (más arriba), tocándola allí. Después, al simular, la canción sale para quitar de las otras playlists de Soundeo donde siga.',
+    estrella: '«Quitar ★»: ya no te gusta. Aquí solo se marca; la estrella se quita en Soundeo, en el iPhone, con «Ir a Soundeo a quitar ★», tocándola allí. Después, al comprobar, la canción sale para quitar de las otras playlists de Soundeo donde siga.',
   };
   function bloqueMano(sim) {
     const filas = [];
@@ -2825,18 +2912,19 @@
     if (!filas.length) return null;
     const abiertas = filas.filter(x => !x.d.asi), calladas = filas.filter(x => x.d.asi);
     const conEst = u => { const r = S.mem && S.mem.sx[String(u.sx.id)]; return !!(r && r.est); };
-    const bt = (texto, ayuda, fn) => h('button', { class: 'btn mini sec', type: 'button', title: ayuda, disabled: !fn || !!S.tarea, onclick: fn || null }, texto);
+    const bt = (texto, ayudaTx, fn) => h('button', { class: 'btn mini sec', type: 'button', title: ayudaTx, disabled: !fn || !!S.tarea, onclick: fn || null }, texto);
     return h('section', { class: 'bloque', id: 'sx-mano' },
       h('h2', null, 'Quitadas a mano'),
-      h('p', { class: 'nota' }, 'Canciones que la app tenía apuntadas en una playlist de Soundeo y ya no están: las has quitado tú en Spotify. No se vuelven a añadir (si quitaste alguna sin querer, vuelve a ponerla tú en Spotify y la app la dará por buena). Dime qué hago con cada una; si no respondes, se quedan como están: fuera de esa playlist y con su estrella. ',
-        h('button', { class: 'btn mini sec', type: 'button', id: 'mano-ayuda', 'aria-expanded': S.manoAyuda ? 'true' : 'false', 'aria-label': 'Qué hace cada respuesta', onclick: () => { S.manoAyuda = !S.manoAyuda; pinta(); } }, '?')),
-      S.manoAyuda && h('ul', { class: 'plan-canc', id: 'mano-explica' }, h('li', null, AYUDA_MANO.noes), h('li', null, AYUDA_MANO.asi), h('li', null, AYUDA_MANO.estrella)),
+      h('p', { class: 'nota' }, 'Las quitaste tú en Spotify y no se vuelven a añadir. Dime qué hago con cada una; si no respondes, se quedan fuera de esa playlist y con su estrella. ',
+        h('button', { class: 'ayuda' + (S.manoAyuda ? ' abierta' : ''), type: 'button', id: 'mano-ayuda', 'aria-expanded': S.manoAyuda ? 'true' : 'false', 'aria-label': 'Qué hace cada respuesta', onclick: () => { S.manoAyuda = !S.manoAyuda; pinta(); } }, icono('ayuda'))),
+      S.manoAyuda && h('div', { class: 'explica' }, h('ul', { class: 'plan-canc', id: 'mano-explica' }, h('li', null, AYUDA_MANO.noes), h('li', null, AYUDA_MANO.asi), h('li', null, AYUDA_MANO.estrella)),
+        h('p', null, 'Si quitaste alguna sin querer, vuelve a ponerla tú en Spotify y la app la dará por buena.')),
       abiertas.length > 0 && h('ul', { class: 'lista' }, abiertas.map(({ u, d }) => {
         const sp = u.cands ? u.cands.get(d.manoUri) : null;
         return h('li', { class: 'fila cat-pend' }, h('div', { class: 'fila-cuerpo' },
           h('div', { class: 'fila-titulo' }, lineaRb(u.rb), h('span', { class: 'dur' }, C.mmss(u.rb.dur))),
           h('div', { class: 'fila-sub' }, 'La quitaste de ' + d.nombre + (sp ? ': ' + lineaSp(sp.m) : '') + '.'),
-          conEst(u) && h('div', { class: 'fila-nota mano-est' }, 'Marcada para quitarle la ★. Se quita en Soundeo, en el iPhone: «Ir a Soundeo a quitar ★», más arriba.'),
+          conEst(u) && h('div', { class: 'fila-nota mano-est' }, 'Marcada para quitarle la ★. Se quita en Soundeo, en el iPhone: «Ir a Soundeo a quitar ★».'),
           h('div', { class: 'fila-acc' },
             bt('No es', AYUDA_MANO.noes, sp ? () => descarta(u, sp) : null),
             bt('Dejarla así', AYUDA_MANO.asi, () => tarea('Dejarla así', () => dejaAsi(u, d, true))),
@@ -2854,18 +2942,17 @@
     const listo = S.db && S.sp;
     const out = [];
     const desde = ajuste('likesDesde', LIKES_DESDE);
-    out.push(h('section', { class: 'bloque' },
-      h('h2', null, 'Sin repartir'),
+    out.push(h('section', { class: 'bloque primero' },
       h('p', { class: 'nota' }, 'Tus likes de Spotify desde una fecha y todo Sound All, menos lo que ya está en alguna playlist «NS -» u «OG -». Solo es una lista: no cambia nada en Spotify.'),
-      !listo && h('p', { class: 'estado mal' }, 'Conecta Dropbox y Spotify en Cuentas.'),
+      !listo && h('p', { class: 'estado mal' }, 'Conecta Dropbox y Spotify en Más › Cuentas y ajustes.'),
       bandaCorte(),
-      h('label', { class: 'campo' }, 'Likes desde el ',
-        h('input', { type: 'date', value: desde, disabled: !S.mem || !!S.tarea, onchange: e => { if (e.target.value) { ponAjuste('likesDesde', e.target.value); if (S.lib) calculaC(); pinta(); } } })),
-      S.lib && h('p', { class: 'estado' }, 'Spotify leído el ' + fechaHora(S.lib.leida) + '.'),
-      h('div', { class: 'acciones' },
-        boton(S.lib ? 'Calcular' : 'Leer Spotify y calcular', () => tarea('Calcular sin repartir', async p => { await aseguraMem(); if (!S.lib) await leeBiblioteca(p); calculaC(); }), '', !listo),
-        S.lib && boton('Leer Spotify de nuevo', () => tarea('Leer Spotify', async p => { await aseguraMem(); await leeBiblioteca(p); calculaC(); }), 'sec', !listo))));
-    if (S.lib && S.mem) out.push(bloqueMapaSoundeo(null));
+      h('div', { class: 'datos fila-desde' },
+        h('label', { class: 'campo' }, 'Likes desde el ',
+          h('input', { type: 'date', value: desde, disabled: !S.mem || !!S.tarea, onchange: e => { if (e.target.value) { ponAjuste('likesDesde', e.target.value); if (S.lib) calculaC(); pinta(); } } })),
+        S.lib && h('p', { class: 'fila-sub' }, 'Spotify leído el ' + fechaHora(S.lib.leida) + '.'),
+        h('div', { class: 'acciones' },
+          boton(S.lib ? 'Calcular' : 'Leer Spotify y calcular', () => tarea('Calcular sin repartir', async p => { await aseguraMem(); if (!S.lib) await leeBiblioteca(p); calculaC(); }), '', !listo),
+          S.lib && boton('Leer Spotify de nuevo', () => tarea('Leer Spotify', async p => { await aseguraMem(); await leeBiblioteca(p); calculaC(); }), 'sec', !listo)))));
     if (S.c) {
       const vis = S.c.filas.filter(f => !oculta(f.uri)), ocu = S.c.filas.filter(f => oculta(f.uri));
       const lista = S.cOcultas ? ocu : vis;
@@ -2883,13 +2970,128 @@
     return out;
   }
 
-  // ---- Copia ----
+  // ---- Más y sus páginas ----
+  function vistaMas() {
+    const esc = algunaEscritura(), u = usoDe(hoy());
+    const fila = (v, titulo, valor, clase, ancla) => h('button', { class: 'fila-mas', type: 'button', 'aria-label': titulo, onclick: () => ir(v, ancla) },
+      h('span', { class: 'fm-tit' }, titulo), valor && h('span', { class: 'fm-valor' + (clase ? ' ' + clase : '') }, valor), icono('sigue'));
+    const grupo = (titulo, ...filas) => [h('h2', { class: 'grupo-tit' }, titulo), h('div', { class: 'grupo' }, filas)];
+    const cuentas = [S.db ? 'Dropbox' : '', S.sp ? 'Spotify' : ''].filter(Boolean);
+    const m = S.xml && S.lib ? mapaActual().mapa : null, s = S.lib && S.mem ? soundeoActual() : null;
+    return [
+      grupo('Cuentas',
+        fila('cuentas', 'Cuentas y ajustes', cuentas.length === 2 ? 'Conectadas' : cuentas.length ? 'Falta ' + (S.db ? 'Spotify' : 'Dropbox') : 'Sin conectar', cuentas.length === 2 ? 'ok' : 'ojo'),
+        fila('cuentas', 'XML de rekordbox', S.xml ? fechaCorta(S.xml.fecha) : 'Sin elegir', S.xml ? '' : 'ojo', 'xml')),
+      grupo('Ajustes',
+        fila('mapa', 'Mapa de playlists', m ? S.xml.datos.delMapa.filter(pl => m[pl.clave]).length + ' de ' + S.xml.datos.delMapa.length : ''),
+        fila('mapasx', 'Playlists de Soundeo', s ? SOUNDEO.filter(([k]) => s[k]).length + ' de 3' : ''),
+        fila('cuentas', 'Búsquedas al día', u.busq + ' de ' + topeBusq() + ' hoy', '', 'ajustes'),
+        fila('cuentas', 'Lector de Soundeo', 'Instalar', '', 'lector')),
+      grupo('Herramientas',
+        fila('copia', 'Copia completa de Spotify'),
+        fila('diag', 'Diagnóstico', 'Copiar'),
+        fila('permisos', 'Qué puede tocar la app', esc ? 'Escritura limitada' : 'Solo lectura', esc ? 'ojo' : 'ok'))];
+  }
+  function vistaCuentas() {
+    const X = S.xml && S.xml.datos;
+    const cand = S.archivos ? S.archivos.filter(pareceXml) : null;
+    return [
+      h('section', { class: 'bloque primero' },
+        h('h2', null, 'Dropbox'),
+        h('p', { class: 'nota' }, 'Guarda las copias y la memoria de la app. SynchroSound solo ve su propia carpeta (Aplicaciones/SynchroSound); el resto de tu Dropbox, tu música incluida, queda fuera de su alcance.'),
+        h('p', { class: 'estado' + (S.db ? ' ok' : '') }, S.db ? 'Conectado' + (S.dbNombre ? ' como ' + S.dbNombre : '') + '.' : 'Sin conectar en este dispositivo.'),
+        h('div', { class: 'acciones' }, S.db ? boton('Desconectar Dropbox de este dispositivo', () => desconecta('db'), 'sec') : boton('Conectar Dropbox', () => conecta('db')))),
+      h('section', { class: 'bloque' },
+        h('h2', null, 'Spotify'),
+        h('p', { class: 'nota' }, 'Se piden tres permisos para leer playlists y likes y dos para modificar playlists. Con estos últimos la app solo añade y quita canciones en las playlists del mapa, y solo lo que tú confirmas (ver «Qué puede tocar la app» en Más). El permiso de tocar los likes no se pide nunca.'),
+        h('p', { class: 'estado' + (S.sp ? ' ok' : '') }, S.sp ? 'Conectado' + (S.yo ? ' como ' + S.yo.nombre : '') + '.' : 'Sin conectar en este dispositivo.'),
+        S.sp && h('p', { class: 'nota' }, 'Permisos concedidos: ' + (S.sp.scope || '(Spotify no lo ha dicho)') + '.'),
+        S.sp && !tieneEscritura() && h('div', { class: 'estado' }, 'En este dispositivo Spotify está conectado solo con permisos de lectura: todo funciona como antes y aquí no se puede escribir nada. Para sincronizar hay que volver a conectarlo.',
+          h('div', { class: 'acciones' }, botonReconecta())),
+        S.sp && bandaCorte(),
+        h('div', { class: 'acciones' }, S.sp ? boton('Desconectar Spotify de este dispositivo', () => desconecta('sp'), 'sec') : boton('Conectar Spotify', () => conecta('sp')))),
+      h('section', { class: 'bloque', id: 'xml' },
+        h('h2', null, 'rekordbox'),
+        h('p', { class: 'nota' }, 'Se lee el XML que rekordbox guarda al cerrarse en la carpeta de SynchroSound de tu Dropbox. La app lo lee y nunca lo modifica.'),
+        !S.db ? h('p', { class: 'estado' }, 'Conecta Dropbox para elegir el archivo.') : [
+          S.xml ? h('div', { class: 'estado ok' },
+            h('div', null, 'Archivo: ' + S.xml.ruta + ', último cambio el ' + fechaHora(S.xml.fecha) + ' (comprobado a las ' + soloHora(S.xml.visto) + ').'),
+            h('div', { class: 'fila-sub' }, 'Si cierras rekordbox sin haber cambiado nada, esa fecha no se mueve: el archivo es idéntico y Dropbox no lo cuenta como cambio.'),
+            h('div', null, X.entradas + ' entradas (' + X.producto.trim() + '). Del mapa: ' + X.delMapa.filter(p => p.grupo === 'NS').length + ' playlists New School y ' + X.delMapa.filter(p => p.grupo === 'OG').length + ' Old Gems.'),
+            h('div', null, 'Ignoradas: ' + X.ignoradas.soundcloud + ' de SoundCloud y ' + X.ignoradas.sampler + (X.ignoradas.sampler === 1 ? ' sample.' : ' samples.')))
+            : h('p', { class: 'estado' }, 'Sin archivo elegido.'),
+          X && !X.delMapa.length && h('p', { class: 'estado mal' }, 'En este XML no encuentro las carpetas «New School (…)» ni «Old Gems».'),
+          h('div', { class: 'acciones' }, boton(S.archivos ? 'Actualizar la lista de archivos' : 'Ver archivos de la carpeta', () => tarea('Leer la carpeta de Dropbox', async () => { S.archivos = await listaCarpeta('', true); }), 'sec')),
+          cand && (cand.length ? h('ul', { class: 'lista' }, cand.map(a => h('li', { class: 'fila' },
+            h('div', { class: 'fila-cuerpo' }, h('div', { class: 'fila-titulo' }, a.ruta), h('div', { class: 'fila-sub' }, kb(a.tam) + ', modificado el ' + fechaHora(a.fecha))),
+            boton(S.xml && S.xml.ruta === a.ruta ? 'Volver a leer' : 'Usar este', () => tarea('Leer el XML', async () => { await cargaXml(a.ruta); ponAjuste('xml', a.ruta); }), 'mini'))))
+            : h('p', { class: 'estado' }, 'No hay ningún XML en la carpeta de la app. En rekordbox, pon la carpeta de «XML Auto Export» en Dropbox › Aplicaciones › SynchroSound y cierra rekordbox.')),
+        ]),
+      h('section', { class: 'bloque', id: 'ajustes' },
+        h('h2', null, 'Búsquedas al día'),
+        h('p', { class: 'nota' }, 'Spotify limita lo que puede pedir esta app cada día y no dice cuánto. Por eso las búsquedas nuevas tienen un tope diario, entre todos tus dispositivos: al llegar, la app deja de buscar y sigue otro día. Lo ya buscado no se repite.'),
+        h('div', { class: 'mapa-sel' },
+          h('label', { for: 'tope-busq' }, 'Búsquedas nuevas al día, como mucho: '),
+          h('select', { id: 'tope-busq', disabled: !S.mem || !!S.tarea, onchange: e => { ponAjuste('topeBusq', Number(e.target.value)); pinta(); } },
+            TOPES_BUSQ.map(n => h('option', { value: String(n), selected: n === topeBusq() }, n + (n === TOPE_BUSQ ? ' (lo normal)' : ''))))),
+        h('p', { class: 'estado' }, S.mem ? 'Hoy llevas ' + usoDe(hoy()).busq + ' de ' + topeBusq() + '.' : 'Conecta Dropbox para poder cambiarlo: el ajuste se guarda en la memoria común.')),
+      h('section', { class: 'bloque', id: 'lector' },
+        h('h2', null, 'Soundeo y SoundCloud'),
+        h('p', { class: 'nota' }, 'Soundeo no tiene conexión para apps. Tus favoritos (★) y tus descargas los lee un lector pequeño que se instala una vez en el iPhone, en Safari con la extensión Userscripts (la misma de Soundeo Feed). Solo arranca cuando llegas a Soundeo desde SynchroSound, con «Leer Soundeo» o con «Ir a Soundeo a quitar ★»: mientras usas Soundeo no hace nada. Lee tus favoritos y tus descargas; lo único que puede cambiar allí es quitar la estrella de las canciones que marques aquí, y solo de la que toques en su panel, una a una. Nunca da estrellas ni descarga.'),
+        h('p', null, h('a', { href: SX_LECTOR, id: 'sx-instalar', target: '_blank', rel: 'noopener noreferrer', class: 'btn sec' }, 'Instalar el lector de Soundeo')),
+        h('p', { class: 'nota' }, 'SoundCloud no se puede conectar: su API no lo permite.')),
+    ];
+  }
+  function bloqueMapa() {
+    const m = mapaActual(), propias = S.lib.playlists.filter(p => p.propia), filasSim = S.sim ? porPlaylist(S.sim) : null;
+    const sinPareja = S.xml.datos.delMapa.filter(pl => !m.mapa[pl.clave]);
+    return h('section', { class: 'bloque primero' },
+      sinPareja.length ? h('p', { class: 'estado mal' }, sinPareja.length + ' playlist' + (sinPareja.length > 1 ? 's' : '') + ' de rekordbox sin pareja en Spotify. Elige una abajo, o créala en Spotify con el nombre que se indica y vuelve a comprobar.') : h('p', { class: 'estado ok' }, 'Las ' + S.xml.datos.delMapa.length + ' playlists de rekordbox tienen pareja en Spotify.'),
+      h('ul', { class: 'lista mapa' }, S.xml.datos.delMapa.map(pl => {
+        const act = m.mapa[pl.clave], f = filasSim && filasSim.find(x => x.pl.clave === pl.clave);
+        const sel = h('select', { 'aria-label': 'Playlist de Spotify para ' + pl.nombre, disabled: !!S.tarea || !S.mem, onchange: e => {
+          const v = e.target.value;
+          S.mem.mapa[pl.clave] = { id: v === '' ? null : v, t: Date.now() };
+          memToca(); S.sim = null; S.c = null; S.plan = null; pinta();
+        } },
+          h('option', { value: '', selected: !act }, 'Sin pareja' + (act ? '' : ' (esperada: ' + C.nombreDestino(pl) + ')')),
+          propias.map(p => h('option', { value: p.id, selected: !!act && act.id === p.id }, p.nombre)));
+        return h('li', { class: 'fila' + (act ? '' : ' cat-no') }, h('div', { class: 'fila-cuerpo' },
+          h('div', { class: 'fila-titulo' }, (pl.grupo === 'OG' ? 'Old Gems / ' : 'New School / ') + pl.nombre, h('span', { class: 'dur' }, canciones(pl.ids.length))),
+          h('div', { class: 'mapa-sel' }, sel, m.ambiguas.indexOf(pl.clave) >= 0 && h('span', { class: 'fila-nota' }, 'Hay varias con ese nombre: elige una.')),
+          f && [tira(f), h('div', { class: 'fila-sub' }, 'Ya están ' + f.ya + ', se añadirían ' + f.add + ', dudosas ' + f.duda + ', no están ' + f.no + (f.pend ? ', sin buscar ' + f.pend : '') + '.')]));
+      })));
+  }
+  // Para ver un mapa hace falta lo leído de Spotify: si en esta sesión aún no se ha leído, se ofrece leerlo (2 o 3 peticiones).
+  const leerParaMapa = () => h('div', { class: 'acciones' }, boton('Leer Spotify para ver el mapa', () => tarea('Leer Spotify', p => leeBiblioteca(p)), 'sec', !(S.db && S.sp)));
+  function vistaMapa() {
+    if (!S.xml) return [h('section', { class: 'bloque primero' }, h('p', { class: 'estado' }, 'Primero elige el XML de rekordbox en Más › Cuentas y ajustes.'))];
+    if (!S.lib) return [h('section', { class: 'bloque primero' }, h('p', { class: 'nota' }, 'El mapa dice qué playlist de Spotify va con cada playlist de rekordbox. Para enseñarlo hay que leer tus playlists de Spotify.'), leerParaMapa())];
+    return [bloqueMapa()];
+  }
+  // El mapa de las tres playlists de Soundeo. «filas»: recuento de la simulación de B, si la hay.
+  function bloqueMapaSoundeo(filas) {
+    const s = soundeoActual(), propias = S.lib.playlists.filter(p => p.propia);
+    return h('section', { class: 'bloque primero' },
+      h('p', { class: 'nota' }, 'Qué playlist de Spotify hace de Sound All, Sound Down y Sound Try.'),
+      h('ul', { class: 'lista mapa' }, SOUNDEO.map(([k, nombre]) => h('li', { class: 'fila' + (s[k] ? '' : ' cat-no') }, h('div', { class: 'fila-cuerpo' },
+        h('div', { class: 'fila-titulo' }, nombre, s[k] && h('span', { class: 'dur' }, canciones(s[k].items.length))),
+        h('div', { class: 'mapa-sel' }, h('select', { 'aria-label': 'Playlist de Spotify para ' + nombre, disabled: !!S.tarea, onchange: e => { S.mem.soundeo[k] = { id: e.target.value || null, t: Date.now() }; memToca(); S.simB = null; S.planB = null; if (S.lib && (S.vista === 'c' || S.c)) calculaC(); pinta(); } },
+          h('option', { value: '', selected: !s[k] }, 'Sin pareja'),
+          propias.map(p => h('option', { value: p.id, selected: !!s[k] && s[k].id === p.id }, p.nombre))),
+          !s[k] && filas && h('span', { class: 'fila-nota' }, 'No encuentro esta playlist en tu Spotify: créala vacía con ese nombre o elige otra.')),
+        filas && filas[k] && [tira(filas[k]), h('div', { class: 'fila-sub' }, 'Ya están ' + filas[k].ya + ', se añadirían ' + filas[k].add + ', dudosas ' + filas[k].duda + ', no están ' + filas[k].no + (filas[k].pend ? ', sin buscar ' + filas[k].pend : '') + (filas[k].mano ? ', quitadas a mano ' + filas[k].mano : '') + '.')])))));
+  }
+  function vistaMapaSx() {
+    if (!S.mem) return [h('section', { class: 'bloque primero' }, h('p', { class: 'estado' }, 'Conecta Dropbox en Más › Cuentas y ajustes.'))];
+    if (!S.lib) return [h('section', { class: 'bloque primero' }, h('p', { class: 'nota' }, 'Para elegir las playlists de Soundeo hay que leer tus playlists de Spotify.'), leerParaMapa())];
+    return [bloqueMapaSoundeo(S.simB ? porPlaylistB(S.simB) : null)];
+  }
   function vistaCopia() {
     const listo = S.db && S.sp, u = S.ultimaCopia;
-    return [h('section', { class: 'bloque' },
-      h('h2', null, 'Copia completa de Spotify'),
+    return [h('section', { class: 'bloque primero' },
       h('p', { class: 'nota' }, 'Lee todas tus playlists y tus likes y los guarda en un archivo nuevo, con fecha, en la carpeta «copias» de SynchroSound en Dropbox. Una copia nunca sustituye a otra y la app no borra ninguna.'),
-      !listo && h('p', { class: 'estado mal' }, 'Conecta Dropbox y Spotify en Cuentas.'),
+      !listo && h('p', { class: 'estado mal' }, 'Conecta Dropbox y Spotify en Más › Cuentas y ajustes.'),
       bandaCorte(),
       h('div', { class: 'acciones' }, boton('Hacer una copia ahora', () => tarea('Hacer la copia', hazCopia), '', !listo),
         S.db && boton('Ver copias guardadas', () => tarea('Leer las copias', cargaCopias), 'sec')),
@@ -2902,8 +3104,6 @@
         h('div', { class: 'fila-titulo' }, a.nombre), h('div', { class: 'fila-sub' }, kb(a.tam) + ', del ' + fechaHora(a.fecha))))))
         : h('p', { class: 'estado' }, 'Todavía no hay copias.')))];
   }
-
-  // ---- Diagnóstico ----
   // Cuántas peticiones gasta releerlo todo: una por cada 50 canciones de cada playlist y de los likes.
   function costeRelectura() {
     if (!S.lib) return 0;
@@ -2914,23 +3114,23 @@
   const botonReconecta = () => boton('Volver a conectar Spotify', () => conecta('sp'), 'sec');
   function vistaDiag() {
     const texto = diagnostico(), coste = costeRelectura();
-    return [h('section', { class: 'bloque' },
-      h('h2', null, 'Diagnóstico'),
+    return [h('section', { class: 'bloque primero' },
       h('p', { class: 'nota' }, 'Resumen para pegar en la conversación con Claude. Lleva nombres de playlists y canciones de ejemplo; no lleva contraseñas, tokens ni tu correo.'),
       h('div', { class: 'acciones' }, boton('Copiar', () => copia(texto))),
       bandaCorte(),
+      h('textarea', { id: 'diag', class: 'diag', readonly: true, rows: '14', 'aria-label': 'Texto del diagnóstico' }, texto),
       S.sp && S.db && h('p', { class: 'nota' }, 'La app guarda lo último leído de Spotify y solo vuelve a pedir lo que ha cambiado. Si alguna vez no cuadra con lo que ves en Spotify, puedes releerlo todo; gasta una petición por cada 50 canciones.'),
       // Gasta muchas peticiones de un toque: pide confirmación antes de enviar nada.
       S.sp && S.db && (S.confRelee && !corteActivo()
-        ? h('div', { class: 'estado confirma' }, '¿Releer todo Spotify? Vuelve a pedir todas tus playlists y likes: ' + (coste ? 'unas ' + coste + ' peticiones' : 'una petición por cada 50 canciones') +
+        ? h('div', { class: 'estado confirma-relee' }, '¿Releer todo Spotify? Vuelve a pedir todas tus playlists y likes: ' + (coste ? 'unas ' + coste + ' peticiones' : 'una petición por cada 50 canciones') +
             ', en vez de las 2 o 3 de una lectura normal. Solo hace falta si lo guardado no cuadra con lo que ves en Spotify.',
           h('div', { class: 'acciones' },
             boton('Sí, releer todo', () => { S.confRelee = false; tarea('Releer todo Spotify', p => leeBiblioteca(p, true)); }, 'mini'),
             boton('Cancelar', () => { S.confRelee = false; pinta(); }, 'mini sec')))
         : h('div', { class: 'acciones' }, boton('Releer todo Spotify', () => { S.confRelee = true; pinta(); }, 'sec', !!corteActivo()))),
-      S.sp && S.db && corteActivo() && h('p', { class: 'nota' }, 'Mientras dura el corte de Spotify no se puede releer: no se enviaría nada.'),
-      h('textarea', { id: 'diag', class: 'diag', readonly: true, rows: '18', 'aria-label': 'Texto del diagnóstico' }, texto))];
+      S.sp && S.db && corteActivo() && h('p', { class: 'nota' }, 'Mientras dura el corte de Spotify no se puede releer: no se enviaría nada.'))];
   }
+  const vistaPermisos = () => [h('section', { class: 'bloque primero permisos' }, textoCandado(algunaEscritura()))];
 
   let raiz = null, pintaLuego = false, pulsando = false, pulsaT = 0;
   /* Al soltar la casilla del plazo se hace la repintada que quedó pendiente. Si en ese momento hay un dedo o el
@@ -2942,26 +3142,28 @@
       if (pulsando && Date.now() - pulsaT < 4000) setTimeout(mira, 120); else pinta();
     }, 250);
   }
+  let ultimaPantalla = '';
   function pinta() {
     if (!raiz) return;
     // pinta() rehace la página entera: mientras se escribe en la casilla del plazo, se espera a que se suelte.
     const foco = document.activeElement;
     if (foco && foco.id === 'retry-mano' && raiz.contains(foco)) { pintaLuego = true; return; }
     pintaLuego = false;
-    const y = window.scrollY;
-    const v = { cuentas: vistaCuentas, a: vistaA, b: vistaB, c: vistaC, copia: vistaCopia, diag: vistaDiag }[S.vista] || vistaCuentas;
+    const v = VISTAS.indexOf(S.vista) >= 0 ? S.vista : 'inicio';
+    // Se queda donde estaba al repintar la misma pantalla; al cambiar de pantalla o de paso, arriba del todo.
+    const pantalla = v + '|' + (FLUJO[v] ? pasoDe(v === 'b') : '');
+    const y = pantalla === ultimaPantalla ? window.scrollY : 0;
+    ultimaPantalla = pantalla;
+    const vista = { inicio: vistaInicio, a: () => vistaFlujo(false), b: () => vistaFlujo(true), c: vistaC, mas: vistaMas, cuentas: vistaCuentas, mapa: vistaMapa, mapasx: vistaMapaSx, copia: vistaCopia, diag: vistaDiag, permisos: vistaPermisos }[v];
     let cuerpo;
-    try { cuerpo = v(); }
-    catch (e) { if (window.console) console.error(e); S.errores.push({ t: new Date().toISOString(), donde: 'Pintar ' + S.vista, m: String(e.message || e) }); cuerpo = h('p', { class: 'estado mal' }, 'Error al pintar esta pantalla: ' + (e.message || e)); }
-    raiz.replaceChildren(...[cabecera(), zonaAvisos(), h('main', { class: 'vista' }, cuerpo), barraTarea(),
-      h('footer', { class: 'pie' }, 'SynchroSound v' + VERSION + '. En Spotify añade a tus playlists «NS -» y «OG -», y añade y quita en «Sound All», «Sound Down» y «Sound Try»; siempre con una copia antes y solo cuando lo confirmas.')].filter(Boolean));
+    try { cuerpo = vista(); }
+    catch (e) { if (window.console) console.error(e); S.errores.push({ t: new Date().toISOString(), donde: 'Pintar ' + v, m: String(e.message || e) }); cuerpo = h('p', { class: 'estado mal' }, 'Error al pintar esta pantalla: ' + (e.message || e)); }
+    const conNav = !FLUJO[v];
+    raiz.className = conNav ? 'con-nav' : 'en-paso';
+    raiz.replaceChildren(...[cabecera(), bajoCabecera(), h('main', { class: 'vista' }, cuerpo, h('footer', { class: 'pie' }, 'SynchroSound v' + VERSION)),
+      zonaAvisos(), barraTarea(), conNav && barraPestanas()].filter(Boolean));
     window.scrollTo(0, y);
-    // En el móvil las pestañas no caben a lo ancho: la que está abierta se deja a la vista.
-    const act = raiz.querySelector('.pestana.activa'), nav = act && act.parentElement;
-    if (nav && nav.scrollWidth > nav.clientWidth) {
-      const r = act.getBoundingClientRect(), rn = nav.getBoundingClientRect();
-      nav.scrollLeft = Math.max(0, r.left - rn.left + nav.scrollLeft - (nav.clientWidth - r.width) / 2);
-    }
+    if (S.ancla) { const el = document.getElementById(S.ancla); S.ancla = null; if (el) el.scrollIntoView(); }
   }
 
   async function arranca() {
@@ -2994,7 +3196,7 @@
         const ruta = ajuste('xml', null);
         if (ruta) { try { await cargaXml(ruta); } catch (e) { falla(e, 'Leer el XML'); } }
       } catch (e) { falla(e, 'Leer la memoria de Dropbox'); }
-      if (S.sxLlegada || S.vista === 'b') sxMira(false);
+      if (S.sxLlegada || S.vista === 'b' || S.vista === 'inicio') sxMira(false);
     }
     // Al cargar la página no se le pide nada a Spotify, salvo el nombre de la cuenta justo después de conectarla.
     if (S.sp && S.recienSp && !corteActivo()) leePerfil().then(pinta, e => falla(e, 'Spotify'));

@@ -46,11 +46,39 @@ async function eligeXml(page) {
   await boton(page, 'Usar este').click();
   await page.waitForFunction(() => /Archivo: \/rekordbox\.xml/.test(document.body.innerText), null, { timeout: 15000 });
 }
-async function pestana(page, nombre) { await page.locator('.pestana', { hasText: nombre }).click(); }
+/* v0.7.0: las pantallas de antes se siguen llamando aquí como en la v0.6 (sus pestañas), y se llega a ellas como lo
+   haría él: pestañas abajo (Inicio, Sin repartir, Más); A y B desde su tarjeta de Inicio; lo demás, desde Más. */
+const RUTAS = { 'Inicio': ['Inicio'], 'Sin repartir': ['Sin repartir'], 'Más': ['Más'],
+  'rekordbox a Spotify': ['Inicio', 'Abrir rekordbox → Spotify'], 'Soundeo a Spotify': ['Inicio', 'Abrir Soundeo → Spotify'],
+  'Cuentas': ['Más', 'Cuentas y ajustes'], 'Copia': ['Más', 'Copia completa de Spotify'], 'Diagnóstico': ['Más', 'Diagnóstico'],
+  'Mapa de playlists': ['Más', 'Mapa de playlists'], 'Playlists de Soundeo': ['Más', 'Playlists de Soundeo'] };
+async function pestana(page, nombre) {
+  const [pest, dentro] = RUTAS[nombre] || [nombre];
+  // en los pasos de A y de B no hay pestañas: «‹» vuelve a Inicio
+  if (!(await page.locator('nav.pestanas .pestana', { hasText: pest }).count())) await page.locator('.cab .volver').click();
+  await page.locator('nav.pestanas .pestana', { hasText: pest }).click();
+  if (dentro) await page.getByRole('button', { name: dentro, exact: true }).click();
+}
+/* Tras «Comprobar», la v0.7.0 abre «Revisar» con la lista «Por revisar» (o, si no queda nada que revisar, ya la
+   pantalla de confirmar). Las pruebas de la v0.6 partían de la pantalla con las listas y su lista de siempre: se deja
+   así (la de antes, o «Se añadirían»; «Dudosas» si no hay ninguna que añadir), que es como la enseñaba la v0.6. */
+async function trasSimular(page, clave, antes) {
+  const volver = page.getByRole('button', { name: 'Volver a revisar', exact: true });
+  if (await volver.count()) await volver.click();
+  const n = await numeros(page);
+  let f = !antes || antes === 'rev' ? 'add' : antes;
+  if (!n.add && n.duda) f = 'duda';
+  if (f === 'pend' && !n.pend) f = 'add';
+  const t = page.locator('.filtro.cat-' + f);
+  if (await t.count()) await t.click();
+}
+const filtroDe = (page, clave) => page.evaluate(k => window.SS.estado[k], clave);
 async function simula(page, nombreBoton) {
   await pestana(page, 'rekordbox a Spotify');
-  await boton(page, nombreBoton || 'Simular').click();
+  const antes = await filtroDe(page, 'simFiltro');
+  await boton(page, nombreBoton || 'Comprobar cambios').click();
   await page.waitForFunction(() => !window.SS.estado.tarea && !!window.SS.estado.sim, null, { timeout: 120000 });
+  await trasSimular(page, 'simFiltro', antes);
 }
 const numeros = page => page.evaluate(() => { const o = {}; document.querySelectorAll('.filtro').forEach(f => { o[f.className.match(/cat-(\w+)/)[1]] = Number(f.querySelector('.filtro-num').textContent); }); return o; });
 const estados = page => page.evaluate(() => window.SS.estado.sim.unicas.map(u => ({ n: u.rb.nombre, e: u.estado, sp: u.elegida ? u.elegida.sp.id : (u.destinos.find(d => d.ya) ? u.destinos.find(d => d.ya).ya.sp.id : (u.dudosas[0] ? u.dudosas[0].sp.id : null)), nota: u.elegida ? u.elegida.r.nota : '' })));
@@ -63,7 +91,7 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
 
   // --- arranque ---
   let t = await cuerpo(page);
-  es(/v0\.6\.1/.test(t), 'se ve el número de versión');
+  es(/v0\.7\.0/.test(t), 'se ve el número de versión');
   es(/Solo lectura/.test(t), 'se ve el indicador de solo lectura');
   es(/Sin conectar en este dispositivo/.test(t), 'empieza sin conectar');
   await foto(page, 'cuentas-vacio' + sufijo);
@@ -148,10 +176,12 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
   t = await cuerpo(page);
   es(/1 playlist de rekordbox sin pareja en Spotify/.test(t), 'avisa de la playlist sin pareja');
   es(/no se ha cambiado nada en Spotify/.test(t), 'dice que es una simulación');
+  await pestana(page, 'Mapa de playlists');
   const mapa = await page.evaluate(() => { const o = {}; document.querySelectorAll('.mapa select').forEach(s => { o[s.getAttribute('aria-label')] = s.options[s.selectedIndex].textContent; }); return o; });
   es(mapa['Playlist de Spotify para Raw/UK Garage'] === 'NS - Raw / UK Garage' && mapa['Playlist de Spotify para ALL'] === 'OG - All', 'el mapa empareja por nombre');
   es(/Sin pareja \(esperada: NS - Chill\)/.test(mapa['Playlist de Spotify para Chill']), 'dice qué nombre espera para la que falta');
   es(await page.locator('.mapa select option', { hasText: 'Lista ajena' }).count() === 0, 'en el mapa solo se pueden elegir playlists propias');
+  await pestana(page, 'rekordbox a Spotify');
   await foto(page, 'simulacion' + sufijo);
 
   // el cobalt está en NS/House y en OG/ALL: iría a las dos
@@ -233,7 +263,7 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
   const gRecarga = mundo.spGets;
   await page.reload();
   await page.waitForSelector('.cab');
-  es(await page.locator('.pestana.activa').innerText() === 'A\nrekordbox a Spotify' || /rekordbox a Spotify/.test(await page.locator('.pestana.activa').innerText()), 'al recargar vuelve a la misma pestaña');
+  es(await page.locator('.cab-titulo').innerText() === 'rekordbox → Spotify', 'al recargar vuelve a la misma pantalla');
   await pestana(page, 'Cuentas');
   await page.waitForFunction(() => /Archivo: \/rekordbox\.xml/.test(document.body.innerText) && /como Prueba/.test(document.body.innerText), null, { timeout: 15000 });
   es(true, 'al recargar sigue conectado y vuelve a leer el XML solo');
@@ -269,6 +299,7 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
   es(cuadra(n, 0, -2, 2, 0), 'un solo «No es» descarta también la copia idéntica: ' + JSON.stringify(n));
 
   // --- cambiar el mapa a mano ---
+  await pestana(page, 'Mapa de playlists');
   await page.locator('select[aria-label="Playlist de Spotify para Chill"]').selectOption({ label: 'VARIOS - Otra' });
   await page.waitForFunction(() => !window.SS.estado.sim);
   es(/Las 6 playlists de rekordbox tienen pareja/.test(await cuerpo(page)), 'el mapa se puede cambiar a mano');
@@ -284,13 +315,13 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
   D.likes.unshift({ added_at: '2026-11-22T11:00:00Z', t: D.cat.s3 });
   let g0 = mundo.spGets, lec;
   try {
-    await simula(page, 'Simular leyendo Spotify de nuevo');
+    await simula(page, 'Comprobar releyendo Spotify');
     lec = await page.evaluate(() => window.SS.estado.lib.lectura);
     es(lec.releidas === 1 && lec.iguales === 9 && lec.likes === '1 nuevo', 'tras cambiar una playlist y dar un like, solo se relee esa playlist y el like nuevo: ' + JSON.stringify(lec));
     es(Object.keys(mundo.itemsDe).filter(id => mundo.itemsDe[id] !== (itemsAntes[id] || 0)).join() === plT.id && mundo.spGets - g0 === 3, 'a Spotify solo se le pide la lista, esa playlist y la primera página de likes (' + (mundo.spGets - g0) + ' peticiones)');
     es((await page.evaluate(() => window.SS.estado.lib.likes.length)) === D.likes.length && (await page.evaluate(id => window.SS.estado.lib.playlists.find(p => p.id === id).items.length, plT.id)) === plT.pistas.length, 'y lo leído queda completo');
   } finally { plT.pistas.pop(); plT.snapshot_id = snapT; D.likes.shift(); } // los datos de prueba son comunes a los tres flujos
-  await simula(page, 'Simular leyendo Spotify de nuevo');
+  await simula(page, 'Comprobar releyendo Spotify');
   lec = await page.evaluate(() => window.SS.estado.lib.lectura);
   es(lec.releidas === 1 && lec.likes === 'releídos', 'si desaparece un like se releen los likes enteros: ' + JSON.stringify(lec));
   n = await numeros(page);
@@ -330,7 +361,7 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
   await pestana(page, 'Diagnóstico');
   const diag = await page.locator('#diag').inputValue();
   es(/Permiso de escritura en este dispositivo: sí/.test(diag) && /Sincronización: sin hacer/.test(diag) && /añade a «NS -» y «OG -»; añade y quita en Sound All, Sound Down y Sound Try; todo con confirmación/.test(diag), 'el diagnóstico dice si hay permiso de escritura y si se ha sincronizado');
-  es(/SynchroSound 0\.6\.1/.test(diag) && /buscador v5/.test(diag) && /escrituras enviadas: 0/.test(diag) && /Simulación/.test(diag) && diag.indexOf('Dudosas (' + (nD - 2) + ')') >= 0, 'el diagnóstico lleva versión, recuentos y dudosas');
+  es(/SynchroSound 0\.7\.0/.test(diag) && /buscador v5/.test(diag) && /escrituras enviadas: 0/.test(diag) && /Simulación/.test(diag) && diag.indexOf('Dudosas (' + (nD - 2) + ')') >= 0, 'el diagnóstico lleva versión, recuentos y dudosas');
   const usoLs = await page.evaluate(() => JSON.parse(localStorage.getItem('ss.uso')).n);
   es(usoLs === mundo.spGets && diag.indexOf('Peticiones a Spotify hoy: ' + usoLs + ' entre todos tus dispositivos (este: ' + usoLs + ')') >= 0, 'el contador del día coincide con lo que ha recibido Spotify (' + usoLs + ' y ' + mundo.spGets + ')');
   es(/; \d+ peticiones a Spotify\n  playlists releídas: «NS - Techno»\n/.test(diag), 'el diagnóstico dice qué playlists se han releído');
@@ -346,7 +377,7 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
   es(diag.indexOf('usuario_prueba') < 0 && diag.indexOf('ejemplo.test') < 0, 'el diagnóstico no lleva el usuario ni el correo');
   await boton(page, 'Copiar').click();
   const porta = await page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
-  if (porta !== null) es(porta.indexOf('SynchroSound 0.6.1') === 0, 'el botón Copiar copia el diagnóstico');
+  if (porta !== null) es(porta.indexOf('SynchroSound 0.7.0') === 0, 'el botón Copiar copia el diagnóstico');
   await foto(page, 'diagnostico' + sufijo);
 
   // --- el candado ---
@@ -374,7 +405,7 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
   es((await page.evaluate(() => window.SS.estado.cont.spBloqueadas)) === intentos.length && (await page.evaluate(() => window.SS.estado.cont.spEscr)) === 0, 'y quedan contados como bloqueados, no como enviados');
 
   // --- ancho de pantalla ---
-  for (const v of ['Cuentas', 'rekordbox a Spotify', 'Sin repartir', 'Copia', 'Diagnóstico']) {
+  for (const v of ['Inicio', 'Cuentas', 'rekordbox a Spotify', 'Soundeo a Spotify', 'Sin repartir', 'Más', 'Mapa de playlists', 'Playlists de Soundeo', 'Copia', 'Diagnóstico']) {
     await pestana(page, v);
     const desborda = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     es(desborda <= 1, 'la pantalla «' + v + '» no se sale de ancho (' + desborda + ' px)');
@@ -478,7 +509,7 @@ async function casos() {
   es(/Simulación incompleta/.test(t), 'y lo ya resuelto se enseña como incompleto');
   es(x.mundo.archivos.has('/memoria/cache-busquedas.json') && x.mundo.archivos.has('/memoria/cache-biblioteca.json'), 'y lo buscado y lo leído hasta ahí quedan guardados');
   let g = x.mundo.spGets;
-  await boton(x.page, 'Simular otra vez').click();
+  await boton(x.page, 'Comprobar otra vez').click();
   await x.page.waitForFunction(() => !window.SS.estado.tarea);
   es(x.mundo.spGets === g && /No se ha enviado nada a Spotify/.test(await cuerpo(x.page)), 'mientras dura la guarda, volver a pulsar no envía nada a Spotify');
   es(await x.page.locator('.corte-sp').count() === 1, 'y el corte se ve en pantalla');
@@ -488,7 +519,7 @@ async function casos() {
   es(x.mundo.spGets === g + 1 && await x.page.locator('.corte-sp').count() === 0, 'la prueba a mano gasta una sola petición y, si va bien, quita el aviso');
   const pBus = x.mundo.peticiones.filter(p => p.host === 'api.spotify.com').slice(-1)[0];
   es(pBus.ruta === '/v1/search' && /limit=1/.test(pBus.q) && /[?&]q=[^&]+/.test(pBus.q), 'y prueba la llamada que se cortó (una búsqueda, con texto que buscar), no el perfil (' + pBus.ruta + pBus.q + ')');
-  await simula(x.page, 'Simular otra vez');
+  await simula(x.page, 'Comprobar otra vez');
   es(!(await x.page.evaluate(() => window.SS.estado.sim.incompleta)), 'y la simulación ya termina');
   await pestana(x.page, 'Diagnóstico');
   es(/Último corte de Spotify: [^\n]* en \/search; motivo: no lo dice; plazo: no legible; volvió a responder el /.test(await x.page.locator('#diag').inputValue()), 'el diagnóstico guarda cuándo cortó y cuándo volvió');
@@ -498,7 +529,7 @@ async function casos() {
   x = await nuevo({ corte: { desde: 6, cuota: true } });
   await conecta(x.page, 'Dropbox'); await conecta(x.page, 'Spotify'); await eligeXml(x.page);
   await pestana(x.page, 'rekordbox a Spotify');
-  await boton(x.page, 'Simular').click();
+  await boton(x.page, 'Comprobar cambios').click();
   await x.page.waitForSelector('.aviso.error');
   t = await cuerpo(x.page);
   es(/se ha agotado la cuota del modo desarrollo/.test(t) && /Lo ya leído se conserva/.test(t), 'si es la cuota, lo dice con su nombre');
@@ -521,7 +552,7 @@ async function casos() {
   await x.page.waitForFunction(() => /como Prueba/.test(document.body.innerText), null, { timeout: 15000 });
   es(x.mundo.sp429 === 0, 'corte parcial: el perfil sí responde');
   await pestana(x.page, 'rekordbox a Spotify');
-  await boton(x.page, 'Simular').click();
+  await boton(x.page, 'Comprobar cambios').click();
   await x.page.waitForSelector('.corte-sp');
   await x.page.waitForFunction(() => !window.SS.estado.tarea);
   es(x.mundo.sp429 === 1 && /se ha agotado la cuota/.test(await cuerpo(x.page)), 'las playlists dan 429 y se para');
@@ -565,8 +596,9 @@ async function casos() {
   es(await x.page.locator('.candado-panel').count() === 1 && await campo.inputValue() === '9000', 'al soltar la casilla se hace la repintada pendiente, con lo escrito');
   // en el iPhone, tocar un botón no le quita el foco a un campo: la pantalla tiene que cambiar igual
   await campo.focus();
-  await x.page.evaluate(() => Array.from(document.querySelectorAll('.pestana')).find(b => /Copia/.test(b.textContent)).click());
-  es(/Copia completa de Spotify/.test(await cuerpo(x.page)) && /Copia/.test(await x.page.locator('.pestana.activa').innerText()), 'un botón pulsado con el foco aún en la casilla cambia la pantalla');
+  await x.page.evaluate(() => document.querySelector('.cab .volver').click());
+  es((await x.page.evaluate(() => window.SS.estado.vista)) === 'inicio' && /Inicio/.test(await x.page.locator('.pestana.activa').innerText()), 'un botón pulsado con el foco aún en la casilla cambia la pantalla');
+  await pestana(x.page, 'Copia');
   // los demás botones tampoco envían nada durante el corte
   g = x.mundo.spGets;
   await boton(x.page, 'Hacer una copia ahora').click();
@@ -588,7 +620,7 @@ async function casos() {
   const memC = JSON.parse(x.mundo.archivos.get('/memoria/memoria.json').texto).ajustes.corteSp.v;
   es(memC.mano && memC.mano.s === 9000 && memC.hasta === cm.hasta, 'el plazo a mano queda en la memoria común, para el otro dispositivo');
   g = x.mundo.spGets;
-  await boton(x.page, 'Simular').click();
+  await boton(x.page, 'Comprobar cambios').click();
   await x.page.waitForFunction(() => !window.SS.estado.tarea);
   es(x.mundo.spGets === g && /No se ha enviado nada a Spotify/.test(await cuerpo(x.page)), 'con el plazo a mano, los botones siguen sin enviar nada');
   await boton(x.page, 'Probar ahora (gasta 1 petición)').click();
@@ -605,7 +637,7 @@ async function casos() {
   // un corte nuevo no hereda el plazo de uno que ya terminó
   x.mundo.opc.corte = { desde: 1, cuota: true, rutas: ['/me/playlists'] };
   await pestana(x.page, 'rekordbox a Spotify');
-  await boton(x.page, 'Simular').click();
+  await boton(x.page, 'Comprobar cambios').click();
   await x.page.waitForSelector('.corte-sp');
   await x.page.waitForFunction(() => !window.SS.estado.tarea);
   const cm3 = await lsCorte();
@@ -619,7 +651,7 @@ async function casos() {
   x = await nuevo({ corte: { desde: 1, cuota: true, rutas: ['/me/playlists'] } });
   await conecta(x.page, 'Dropbox'); await conecta(x.page, 'Spotify'); await eligeXml(x.page);
   const lsC = () => x.page.evaluate(() => JSON.parse(localStorage.getItem('ss.corte')));
-  const corta = async () => { await pestana(x.page, 'rekordbox a Spotify'); await boton(x.page, 'Simular').click(); await x.page.waitForSelector('.corte-sp'); await x.page.waitForFunction(() => !window.SS.estado.tarea); };
+  const corta = async () => { await pestana(x.page, 'rekordbox a Spotify'); await boton(x.page, 'Comprobar cambios').click(); await x.page.waitForSelector('.corte-sp'); await x.page.waitForFunction(() => !window.SS.estado.tarea); };
   await corta();
   const casilla = x.page.locator('#retry-mano');
   await casilla.fill('9000');
@@ -766,7 +798,7 @@ async function casos() {
   x = await nuevo({ corte: { desde: 3, retry: 7200, expone: true } });
   await conecta(x.page, 'Dropbox'); await conecta(x.page, 'Spotify'); await eligeXml(x.page);
   await pestana(x.page, 'rekordbox a Spotify');
-  await boton(x.page, 'Simular').click();
+  await boton(x.page, 'Comprobar cambios').click();
   await x.page.waitForSelector('.aviso.error');
   es(/Pide esperar 2 h\./.test(await cuerpo(x.page)), 'con plazo legible, dice el que da Spotify');
   const ct = await x.page.evaluate(() => JSON.parse(localStorage.getItem('ss.corte')));
@@ -826,7 +858,7 @@ async function casos() {
   g1 = guardado();
   es(g1.pls === 10 && g1.likes === 75, 'si se corta a media relectura, se conserva lo que había y lo releído va encima (' + JSON.stringify(g1) + ')');
   await quitaCorte();
-  await simula(x.page, 'Simular leyendo Spotify de nuevo');
+  await simula(x.page, 'Comprobar releyendo Spotify');
   const lecD = await x.page.evaluate(() => window.SS.estado.lib.lectura);
   es(lecD.peticiones === 2 && lecD.releidas === 0 && lecD.iguales === 10 && lecD.likes === 'sin cambios' && (await foto1()) === entera, 'y la lectura normal siguiente sigue costando 2 peticiones y da lo mismo: ' + JSON.stringify(lecD));
   await x.ctx.close();
@@ -874,7 +906,7 @@ async function casosTope() {
   const E = D.esperado;
   const nA = Object.keys(E.add).length, nD = Object.keys(E.duda).length, nN = E.no.length, nY = E.ya.length;
   const hoyDe = page => page.evaluate(() => { const d = new Date(), dos = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + dos(d.getMonth() + 1) + '-' + dos(d.getDate()); });
-  const otraVez = async page => { await boton(page, 'Simular otra vez').click(); await page.waitForFunction(() => !window.SS.estado.tarea && !!window.SS.estado.sim, null, { timeout: 120000 }); };
+  const otraVez = async page => { const antes = await filtroDe(page, 'simFiltro'); await boton(page, 'Comprobar otra vez').click(); await page.waitForFunction(() => !window.SS.estado.tarea && !!window.SS.estado.sim, null, { timeout: 120000 }); await trasSimular(page, 'simFiltro', antes); };
   const diag = async page => { await pestana(page, 'Diagnóstico'); const t = await page.locator('#diag').inputValue(); await pestana(page, 'rekordbox a Spotify'); return t; };
 
   // ---------- Hoy ya se han hecho 140 de las 150: solo salen 10 búsquedas y el resto queda «sin buscar» ----------
@@ -898,7 +930,7 @@ async function casosTope() {
   es(await x.page.locator('.fila.cat-pend').count() === n.pend && /Sin buscar todavía: hoy se llegó al tope/.test(await x.page.locator('.fila.cat-pend').first().innerText()), 'la lista enseña esas canciones y por qué');
   let d = await diag(x.page);
   es(/Búsquedas nuevas hoy: 150 de 150 como mucho \(tope diario\); canciones que se quedaron sin buscar en esta sesión: \d+/.test(d) && d.indexOf('sin buscar por el tope ' + n.pend) >= 0, 'el diagnóstico lo cuenta');
-  es(await boton(x.page, 'Preparar la sincronización (no envía nada)').isEnabled(), 'lo que sí se resolvió se puede sincronizar');
+  es(await boton(x.page, 'Seguir a confirmar').isEnabled(), 'lo que sí se resolvió se puede sincronizar');
   // otra simulación el mismo día: ni una búsqueda más
   await otraVez(x.page);
   let n2 = await numeros(x.page);
@@ -1013,7 +1045,7 @@ async function casosSoundeo() {
   const guardada = page => page.waitForFunction(() => !!window.SS && !!window.SS.estado.sx && !window.SS.estado.sxLlegada && !window.SS.sxMirando(), null, { timeout: 15000 });
   const listas = m => Array.from(m.archivos.keys()).filter(k => k.startsWith('/soundeo/')).sort();
   const soloLee = m => m.sxFavor.length === 0 && m.sxPet.every(p => /^GET \/(account\/(favorites|downloads)(\?page=\d+)?|account\/logoreg|favicon\.ico)$/.test(p));
-  const simulaB = async page => { await boton(page, await boton(page, 'Simular').count() ? 'Simular' : 'Simular otra vez').click(); await page.waitForFunction(() => !window.SS.estado.tarea && !!window.SS.estado.simB, null, { timeout: 120000 }); };
+  const simulaB = async page => { const antes = await filtroDe(page, 'simBFiltro'); await boton(page, await boton(page, 'Comprobar cambios').count() ? 'Comprobar cambios' : 'Comprobar otra vez').click(); await page.waitForFunction(() => !window.SS.estado.tarea && !!window.SS.estado.simB, null, { timeout: 120000 }); await trasSimular(page, 'simBFiltro', antes); };
   const diag = async page => { await pestana(page, 'Diagnóstico'); const t = await page.locator('#diag').inputValue(); await pestana(page, 'Soundeo a Spotify'); return t; };
   // un enlace de vuelta hecho a mano, sin comprimir (formato «j»)
   const enlaceCon = (n, datos, opc) => {
@@ -1029,10 +1061,10 @@ async function casosSoundeo() {
   let x = await abre(null, true, IPHONE);
   await conecta(x.page, 'Dropbox'); await conecta(x.page, 'Spotify'); await eligeXml(x.page);
   await pestana(x.page, 'Cuentas');
-  es(await x.page.locator('#sx-instalar').getAttribute('href') === 'userscript/synchrosound-lector.user.js' && /Solo arranca cuando llegas a Soundeo desde la pestaña B/.test(await cuerpo(x.page)) && /lo único que puede cambiar allí es quitar la estrella de las canciones que marques aquí, y solo de la que toques en su panel, una a una\. Nunca da estrellas ni descarga\./.test(await cuerpo(x.page)), 'Cuentas explica el lector, lo único que puede cambiar en Soundeo, y da el enlace para instalarlo');
+  es(await x.page.locator('#sx-instalar').getAttribute('href') === 'userscript/synchrosound-lector.user.js' && /Solo arranca cuando llegas a Soundeo desde SynchroSound/.test(await cuerpo(x.page)) && /lo único que puede cambiar allí es quitar la estrella de las canciones que marques aquí, y solo de la que toques en su panel, una a una\. Nunca da estrellas ni descarga\./.test(await cuerpo(x.page)), 'Cuentas explica el lector, lo único que puede cambiar en Soundeo, y da el enlace para instalarlo');
   await pestana(x.page, 'Soundeo a Spotify');
   await x.page.waitForFunction(() => /Todavía no hay ninguna lista de Soundeo guardada/.test(document.body.innerText), null, { timeout: 15000 });
-  es(await boton(x.page, 'Simular').isDisabled() && /Simular no cambia nada en Spotify, y en Soundeo la app solo lee/.test(await cuerpo(x.page)), 'sin lista de Soundeo no se puede simular, y la pantalla dice que simular no cambia nada');
+  es(await boton(x.page, 'Comprobar cambios').isDisabled() && /Comprobar no cambia nada/.test(await cuerpo(x.page)), 'sin lista de Soundeo no se puede simular, y la pantalla dice que comprobar no cambia nada');
   let panel = await leeSoundeo(x);
   es(/Favoritos leídos/.test(panel) && /Favoritos: 10 \(3 descargados, 1 sin publicar\)\./.test(panel) && /Descargas: 5\./.test(panel) && /Listo: todo leído\. En Soundeo no se ha cambiado nada\./.test(panel), 'el lector lee favoritos y descargas y lo cuenta: ' + panel.replace(/\n+/g, ' | ').slice(0, 200));
   es(x.mundo.sxPet.filter(p => !/favicon/.test(p)).join(' ; ') === 'GET /account/favorites ; GET /account/favorites ; GET /account/downloads' && soloLee(x.mundo), 'a Soundeo solo salen la página que se abre y dos lecturas (GET): ' + x.mundo.sxPet.join(' ; '));
@@ -1070,9 +1102,11 @@ async function casosSoundeo() {
   es(est.filter(e => e.baj).map(e => e.id).join() === E.descargadas.join(), 'descargadas: las que marca Soundeo y la que solo está en «Mis descargas»');
   es(de(9000003).dest === 'all= down+' && de(9000004).dest === 'all+ try+' && de(9000005).dest === 'all+ down+' && de(9000002).dest === 'all= try=', 'cada favorito va a Sound All y a Down o Try según esté descargado: ' + de(9000003).dest + ' | ' + de(9000004).dest);
   es(de(9000004).sp === D.cat.paper.id && de(9000005).sp === D.cat.cobaltExt.id && de(9000009).sp === D.cat.like1.id && de(9000010).sp === D.cat.largaExt.id, 'y se empareja con la canción de Spotify que toca');
+  await pestana(x.page, 'Playlists de Soundeo');
   const filasMapa = await x.page.evaluate(() => Array.from(document.querySelectorAll('.lista.mapa .fila')).map(f => f.querySelector('.fila-titulo').firstChild.textContent + ': ' + (f.querySelector('.fila-sub') || {}).textContent));
   const linea = k => 'Ya están ' + E[k].ya + ', se añadirían ' + E[k].add + ', dudosas ' + E[k].duda + ', no están ' + E[k].no + '.';
   es(filasMapa.join(' | ') === 'Sound All: ' + linea('all') + ' | Sound Down: ' + linea('down') + ' | Sound Try: ' + linea('try'), 'el recuento por playlist: ' + filasMapa.join(' | '));
+  await pestana(x.page, 'Soundeo a Spotify');
   t = await cuerpo(x.page);
   es(/10 favoritos de Soundeo\. Simulación del .*: no se ha cambiado nada en Spotify\./.test(t) && /Iría a: Sound Down\n/.test(t + '\n') && /Iría a: Sound All, Sound Try/.test(t) && /Descargada/.test(t) && /Sin descargar/.test(t), 'la lista de «Se añadirían» dice a qué playlists iría cada una y si está descargada');
   es(x.mundo.escrituras.length === 0 && x.mundo.sxPet.length === petSx, 'simular no escribe nada en Spotify ni pide nada a Soundeo');
@@ -1210,7 +1244,7 @@ async function casosSoundeo() {
   await conecta(x.page, 'Dropbox'); await conecta(x.page, 'Spotify');
   await pestana(x.page, 'Soundeo a Spotify');
   await x.page.waitForSelector('#sx-avisos', { timeout: 15000 });
-  es(/Ojo con esta lista: se leyó hace más de 24 horas\./.test(await x.page.locator('#sx-avisos').innerText()) && await boton(x.page, 'Simular').isEnabled(), 'una lista de hace tres días se avisa como vieja (y se puede simular con ella)');
+  es(/Ojo con esta lista: se leyó hace más de 24 horas\./.test(await x.page.locator('#sx-avisos').innerText()) && await boton(x.page, 'Comprobar cambios').isEnabled(), 'una lista de hace tres días se avisa como vieja (y se puede simular con ella)');
   x.mundo.pon('/soundeo/soundeo-20261120-100000.json', '{"v":1,"t":"mal"}');
   await boton(x.page, 'Mirar en Dropbox').click();
   await x.page.waitForSelector('.aviso.error', { timeout: 15000 });
@@ -1266,7 +1300,7 @@ async function casosEstrella() {
     x.P = P;
     return x;
   };
-  const simulaB = async x => { await boton(x.page, await boton(x.page, 'Simular').count() ? 'Simular' : 'Simular otra vez').click(); await x.page.waitForFunction(() => !window.SS.estado.tarea && !!window.SS.estado.simB, null, { timeout: 120000 }); };
+  const simulaB = async x => { const antes = await filtroDe(x.page, 'simBFiltro'); await boton(x.page, await boton(x.page, 'Comprobar cambios').count() ? 'Comprobar cambios' : 'Comprobar otra vez').click(); await x.page.waitForFunction(() => !window.SS.estado.tarea && !!window.SS.estado.simB, null, { timeout: 120000 }); await trasSimular(x.page, 'simBFiltro', antes); };
   const sxMem = x => x.page.evaluate(() => JSON.parse(JSON.stringify(window.SS.estado.mem.sx)));
   const panel = page => page.evaluate(() => document.getElementById('ssync-lector').shadowRoot.querySelector('.caja').innerText);
   const canciones = page => page.evaluate(() => Array.from(document.getElementById('ssync-lector').shadowRoot.querySelectorAll('.cancion')).map(e => ({ id: Number(e.getAttribute('data-id')), nombre: e.querySelector('.nombre').textContent, res: e.querySelector('.res') ? e.querySelector('.res').textContent : '', boton: !!e.querySelector('button.quita') })));
@@ -1352,10 +1386,12 @@ async function casosEstrella() {
   es(!M['9000009'].est && M['9000009'].p.all === U('like1') && M['9000002'].est === 1, 'la que ya no es favorita deja de estar marcada (su apunte sigue: aún está en Sound All); la que no tocó sigue marcada');
   es(await x.page.locator('#sx-marcadas li.fila').count() === 1 && /Último viaje/.test(await x.page.locator('#sx-viaje').innerText()), 'el bloque enseña el último viaje y lo que queda marcado');
   await simulaB(x);
-  await boton(x.page, 'Preparar la sincronización de Soundeo (no envía nada)').click();
+  await boton(x.page, 'Seguir a confirmar').click();
   await x.page.waitForSelector('#sincb-conf');
   t = await x.page.locator('#sincb-conf').innerText();
-  es(/Quitar de Sound All: Iris Mar — Solo Me Gusta/.test(t) && /Por qué: ya no es favorita en Soundeo \(tu favorito: Iris Mar - Solo Me Gusta \(Original Mix\)\)\./.test(t) && await x.page.locator('#sincb-conf input.marca:checked').count() === 0 &&
+  const marcadasConf = await x.page.locator('#sincb-conf input.marca:checked').count();
+  await x.page.getByRole('button', { name: 'Volver a revisar', exact: true }).click(); // «Quitadas a mano» está en el paso «Revisar»
+  es(/Quitar de Sound All: Iris Mar — Solo Me Gusta/.test(t) && /Por qué: ya no es favorita en Soundeo \(tu favorito: Iris Mar - Solo Me Gusta \(Original Mix\)\)\./.test(t) && marcadasConf === 0 &&
     await x.page.locator('#sx-mano li.fila').count() === 2, 'y al simular, la canción sale para quitar de Sound All (sin marcar), como cualquier otra que pierde la estrella');
   const dg = await x.page.evaluate(() => window.SS.diagnostico());
   es(/Quitar ★: marcadas 1; último viaje .*: pedidas 2, ya no son favoritas 1, siguen 1/.test(dg) && /en Soundeo solo quita la ★ que toques allí/.test(dg), 'el diagnóstico lo cuenta');
@@ -1516,10 +1552,10 @@ async function casosSincB() {
     x.P = P;
     return x;
   };
-  const simulaB = async x => { await pestana(x.page, 'Soundeo a Spotify'); await boton(x.page, await boton(x.page, 'Simular').count() ? 'Simular' : 'Simular otra vez').click(); await x.page.waitForFunction(() => !window.SS.estado.tarea && !!window.SS.estado.simB, null, { timeout: 120000 }); };
+  const simulaB = async x => { await pestana(x.page, 'Soundeo a Spotify'); const antes = await filtroDe(x.page, 'simBFiltro'); await boton(x.page, await boton(x.page, 'Comprobar cambios').count() ? 'Comprobar cambios' : 'Comprobar otra vez').click(); await x.page.waitForFunction(() => !window.SS.estado.tarea && !!window.SS.estado.simB, null, { timeout: 120000 }); await trasSimular(x.page, 'simBFiltro', antes); };
   // como cuando él ha tocado Spotify a mano y quiere que la app lo vea: simula leyendo Spotify de nuevo
-  const simulaFresca = async x => { const l0 = await x.page.evaluate(() => window.SS.estado.lib.leida); await boton(x.page, 'Simular leyendo Spotify de nuevo').click(); await x.page.waitForFunction(l => !window.SS.estado.tarea && !!window.SS.estado.simB && window.SS.estado.lib.leida !== l, l0, { timeout: 120000 }); };
-  const prepara = async x => { await boton(x.page, 'Preparar la sincronización de Soundeo (no envía nada)').click(); await x.page.waitForSelector('#sincb-conf'); };
+  const simulaFresca = async x => { const l0 = await x.page.evaluate(() => window.SS.estado.lib.leida), antes = await filtroDe(x.page, 'simBFiltro'); await boton(x.page, 'Comprobar releyendo Spotify').click(); await x.page.waitForFunction(l => !window.SS.estado.tarea && !!window.SS.estado.simB && window.SS.estado.lib.leida !== l, l0, { timeout: 120000 }); await trasSimular(x.page, 'simBFiltro', antes); };
+  const prepara = async x => { await boton(x.page, 'Seguir a confirmar').click(); await x.page.waitForSelector('#sincb-conf'); };
   const filaB = (x, nombre) => x.page.locator('#sincb-conf ul.plan > li.fila').filter({ has: x.page.locator('.fila-titulo', { hasText: new RegExp('^' + nombre + ' → ') }) });
   const marcaAnadir = (x, nombre) => filaB(x, nombre).locator('> input.marca').click();
   const marcaQuitar = (x, nombre, cancion) => filaB(x, nombre).locator('.plan-quita li', { hasText: cancion }).locator('input.marca').click();
@@ -1539,8 +1575,9 @@ async function casosSincB() {
   let x = await abre({ ctx: Object.assign({}, devices['iPhone 14'], { defaultBrowserType: undefined }) });
   const fuera0 = otras(x);
   await simulaB(x);
-  es(/Primero simula/.test(await cuerpo(x.page)) === false && await boton(x.page, 'Preparar la sincronización de Soundeo (no envía nada)').isEnabled(), 'con la simulación hecha se puede preparar la sincronización de Soundeo');
+  es(/Primero simula/.test(await cuerpo(x.page)) === false && await boton(x.page, 'Seguir a confirmar').isEnabled(), 'con la simulación hecha se puede preparar la sincronización de Soundeo');
   await prepara(x);
+  await x.page.locator('#sincb-conf').getByRole('button', { name: 'Qué pasa al confirmar', exact: true }).click();
   let t = await x.page.locator('#sincb-conf').innerText();
   es(await x.page.locator('#sincb-conf input.marca:checked').count() === 0 && /Nada marcado: no se envía nada\./.test(t) && await x.page.locator('#sincb-conf .acciones .btn', { hasText: /^Confirmar/ }).isDisabled(), 'la pantalla de confirmación sale sin nada marcado y sin poder confirmar');
   let pq = await planQ(x);
@@ -1652,7 +1689,11 @@ async function casosSincB() {
   es(await x.page.locator('#sx-mano li.fila').count() === 2 && /La quitaste de Sound Try: Soundero — Favorita Por Probar\./.test(await x.page.locator('#sx-mano').innerText()) && /La quitaste de Sound All: Tom Río, Søren Falk — Cobalt Avenue - Extended Mix\./.test(await x.page.locator('#sx-mano').innerText()),
     'lo que quita a mano de una playlist de Soundeo sale en «Quitadas a mano»');
   n = await numeros(x.page);
-  es(n.add === 0 && /2 no salen en las listas de abajo: los quitaste a mano de Spotify \(ver «Quitadas a mano»\)\./.test(await cuerpo(x.page)) && /dudosas 1, no están 2, quitadas a mano 1\./.test(await cuerpo(x.page)), 'y no se vuelve a proponer añadirlo; el resultado y el mapa lo cuentan: ' + JSON.stringify(n));
+  const tLista = await cuerpo(x.page);
+  await pestana(x.page, 'Playlists de Soundeo'); // el recuento por playlist está en Más › Playlists de Soundeo
+  const tMapaSx = await cuerpo(x.page);
+  await pestana(x.page, 'Soundeo a Spotify');
+  es(n.add === 0 && /2 no salen en las listas de abajo: los quitaste a mano de Spotify \(ver «Quitadas a mano»\)\./.test(tLista) && /dudosas 1, no están 2, quitadas a mano 1\./.test(tMapaSx), 'y no se vuelve a proponer añadirlo; el resultado y el mapa lo cuentan: ' + JSON.stringify(n));
   dg = await x.page.evaluate(() => window.SS.diagnostico());
   es(/Quitadas a mano B \(2\):/.test(dg) && /fuera de Sound Try/.test(dg) && /    Sound All: añadir 0; quitar 0; quitadas a mano 1/.test(dg), 'el diagnóstico lista lo quitado a mano');
   const tit = await x.page.locator('#sx-mano li.fila').first().locator('button').evaluateAll(bs => bs.map(b => b.textContent + '|' + b.title.slice(0, 24) + '|' + b.disabled));
@@ -1714,6 +1755,7 @@ async function casosSincB() {
   // ---------- Si el mapa apunta a una playlist que no se llama así, no se puede escribir en ella ----------
   x = await abre({ favs: SIN9, sx: REG, cambios: CAMBIOS });
   await simulaB(x);
+  await pestana(x.page, 'Playlists de Soundeo');
   await x.page.locator('select[aria-label="Playlist de Spotify para Sound Try"]').selectOption({ label: 'NS - House' });
   await simulaB(x);
   await prepara(x);
@@ -1873,7 +1915,7 @@ async function casosSinc() {
     await eligeXml(y.page);
   };
   const libre = y => y.page.waitForFunction(() => !window.SS.estado.tarea, null, { timeout: 90000 });
-  const prepara = async y => { await boton(y.page, 'Preparar la sincronización (no envía nada)').click(); await y.page.waitForSelector('#sinc-conf'); };
+  const prepara = async y => { await boton(y.page, 'Seguir a confirmar').click(); await y.page.waitForSelector('#sinc-conf'); };
   const fila = (y, nombre) => y.page.locator('#sinc-conf li.fila').filter({ has: y.page.locator('label.fila-titulo', { hasText: new RegExp('→ ' + nombre.replace(/[/]/g, '\\/') + '$') }) });
   const marca = async (y, nombre) => { await fila(y, nombre).locator('input.marca').click(); };
   const confirma = async y => { await y.page.locator('#sinc-conf .acciones .btn', { hasText: /^Confirmar/ }).click(); await libre(y); };
@@ -1900,7 +1942,7 @@ async function casosSinc() {
   es(/solo con permisos de lectura: todo funciona como antes/.test(t) && /Para sincronizar hay que volver a conectarlo/.test(t) && await boton(x.page, 'Volver a conectar Spotify').count() === 1, 'y Cuentas explica que para sincronizar hay que volver a conectar');
   await simula(x.page);
   t = await cuerpo(x.page);
-  es(/aquí se puede simular, pero no sincronizar/.test(t) && await boton(x.page, 'Preparar la sincronización (no envía nada)').count() === 0 && (await numeros(x.page)).add > 100, 'sin el permiso de escritura se simula como siempre, pero la sincronización no se puede ni preparar');
+  es(/aquí se puede comprobar, pero no sincronizar/.test(t) && await boton(x.page, 'Seguir a confirmar').count() === 0 && (await numeros(x.page)).add > 100, 'sin el permiso de escritura se simula como siempre, pero la sincronización no se puede ni preparar');
   es(/^Bloqueado/.test(await intenta(x.page, llamada)) && x.mundo.escrituras.length === 0, 'y la puerta corta la escritura aunque se le pida por otro camino');
   const directo = await x.page.evaluate(async id => { try { const r = await fetch('https://api.spotify.com/v1/playlists/' + id + '/items', { method: 'POST', headers: { Authorization: 'Bearer ' + window.SS.estado.sp.a, 'Content-Type': 'application/json' }, body: JSON.stringify({ uris: ['spotify:track:x'] }) }); return r.status; } catch (e) { return 'error'; } }, casa.id);
   es(directo === 403 && casa.pistas.length === 2, 'aunque alguien se saltase la puerta, sin ese permiso Spotify responde 403 y no cambia nada');
@@ -1915,7 +1957,7 @@ async function casosSinc() {
   t = await cuerpo(x.page);
   es(t.indexOf('Permisos concedidos: ' + PEDIDOS + '.') >= 0 && /Escritura limitada/.test(await x.page.locator('.candado').innerText()) && !/solo con permisos de lectura/.test(t), 'tras volver a conectar, Spotify concede la escritura y el indicador pasa a «Escritura limitada»');
   await pestana(x.page, 'rekordbox a Spotify');
-  es(/Primero simula/.test(await cuerpo(x.page)) && await boton(x.page, 'Preparar la sincronización (no envía nada)').isDisabled(), 'sin simulación no se puede preparar la sincronización');
+  es(await x.page.locator('#sinc-conf').count() === 0 && await boton(x.page, 'Seguir a confirmar').count() === 0 && await boton(x.page, 'Comprobar cambios').isEnabled(), 'sin simulación no se puede preparar la sincronización: primero se comprueba');
   await simula(x.page);
   es(/^Bloqueado.*falta la confirmación del usuario/.test(await intenta(x.page, llamada)) && x.mundo.escrituras.length === 0, 'con el permiso concedido y la simulación hecha, la escritura sin confirmar no sale');
   const gPrep = aSpot(x).length, dPrep = x.mundo.eventos.length;
@@ -1983,19 +2025,19 @@ async function casosSinc() {
   es(t.indexOf(antes[0].ruta.split('/').pop()) >= 0 && t.indexOf(regs[0].ruta.split('/').pop()) >= 0, 'el resultado nombra la copia y el registro');
   await pestana(x.page, 'Diagnóstico');
   dg = await x.page.locator('#diag').inputValue();
-  es(/escrituras enviadas: 1;/.test(dg) && /Sincronización: [^\n]* \(v0\.6\.1\): completa: añadidas 5 canciones en 1 playlist[^\n]*\n  copia previa: antes-de-sincronizar-[^\n]*; registro: sincronizacion-[^\n]*\n  NS - Techno \(pública\): ok; pedidas 5; antes 0; después 5; añadidas 5\n    lote 1: 5; enviado: sí, una vez; respuesta: 201; sello nuevo: sí; relecturas: 1; cuadra: sí; se ven: 5 de 5\n/.test(dg), 'y el diagnóstico lleva la sincronización entera');
+  es(/escrituras enviadas: 1;/.test(dg) && /Sincronización: [^\n]* \(v0\.7\.0\): completa: añadidas 5 canciones en 1 playlist[^\n]*\n  copia previa: antes-de-sincronizar-[^\n]*; registro: sincronizacion-[^\n]*\n  NS - Techno \(pública\): ok; pedidas 5; antes 0; después 5; añadidas 5\n    lote 1: 5; enviado: sí, una vez; respuesta: 201; sello nuevo: sí; relecturas: 1; cuadra: sí; se ven: 5 de 5\n/.test(dg), 'y el diagnóstico lleva la sincronización entera');
   es((await x.page.evaluate(() => JSON.parse(localStorage.getItem('ss.uso')).n)) === x.mundo.spGets + 1, 'la escritura cuenta en las peticiones del día');
   await x.page.locator('.candado').click();
   t = await x.page.locator('.candado-panel').innerText();
   es(/y 1 escritura\./.test(t) && /solo deja salir dos cosas/.test(t) && /añadir canciones al final de tus playlists «NS - …» y «OG - …» del mapa/.test(t) && /user-library-modify/.test(t), 'el panel del indicador cuenta la escritura y dice qué es lo único que puede escribir');
   await x.page.locator('.candado').click();
   await pestana(x.page, 'rekordbox a Spotify');
-  es(await x.page.locator('#sinc-conf').count() === 0 && /Primero simula/.test(await cuerpo(x.page)) && await boton(x.page, 'Preparar la sincronización (no envía nada)').isDisabled(), 'tras sincronizar hay que simular otra vez para preparar otra');
+  es(await x.page.locator('#sinc-conf').count() === 0 && await boton(x.page, 'Seguir a confirmar').count() === 0 && await boton(x.page, 'Comprobar cambios').isEnabled(), 'tras sincronizar hay que simular otra vez para preparar otra');
   es(/^Bloqueado/.test(await intenta(x.page, llamada)) && x.mundo.escrituras.length === 1, 'y la misma escritura ya no sale por ningún camino');
 
   // ---------- El resto, de una vez: seis lotes, y «OG - Larga» en dos (100 + 30) ----------
   const gSim = aSpot(x).length;
-  await simula(x.page, 'Simular');
+  await simula(x.page, 'Comprobar cambios');
   es(aSpot(x).length - gSim <= 2 && !/fecha desconocida/.test(await cuerpo(x.page)), 'la simulación siguiente vuelve a comprobar Spotify con 2 peticiones (lo escrito ya está guardado) y no dice «fecha desconocida»');
   await prepara(x);
   t = await fila(x, 'NS - Techno').innerText();
@@ -2026,7 +2068,7 @@ async function casosSinc() {
   es(/completa: añadidas 142 canciones en 5 playlists/.test(t) && /«OG - Larga»: añadidas 130 \(0 antes, 130 ahora\)/.test(t), 'el resultado: ' + t.replace(/\n/g, ' ').slice(0, 120));
   jr = JSON.parse(archivos(x, REGISTRO).sort((a, b) => (a.ruta > b.ruta ? 1 : -1))[1].texto);
   es(jr.playlists.length === 5 && jr.playlists[4].lotes.length === 2 && jr.playlists[4].anadidas.length === 130 && jr.playlists.every(p => p.estado === 'ok'), 'y el registro lleva las cinco playlists, con los dos lotes de la larga');
-  await simula(x.page, 'Simular');
+  await simula(x.page, 'Comprobar cambios');
   const fin = await numeros(x.page);
   es(fin.add === 0, 'una simulación después ya no encuentra nada que añadir (se añadirían: ' + fin.add + ')');
   es(/no hay nada|Nada que añadir/.test(await (async () => { await prepara(x); return x.page.locator('#sinc-conf').innerText(); })()) && await x.page.locator('#sinc-conf input.marca:enabled').count() === 0, 'y la pantalla de sincronización no deja marcar ninguna');
@@ -2040,8 +2082,9 @@ async function casosSinc() {
   x = await nuevo({ playlists: P });
   await conectaTodo(x);
   await simula(x.page);
+  await pestana(x.page, 'Mapa de playlists');
   await x.page.locator('select[aria-label="Playlist de Spotify para Raw/UK Garage"]').selectOption({ label: 'VARIOS - Otra' });
-  await simula(x.page, 'Simular');
+  await simula(x.page, 'Comprobar cambios');
   await prepara(x);
   t = await fila(x, 'VARIOS - Otra').innerText();
   es(/New School \/ Raw\/UK Garage → VARIOS - Otra/.test(t) && /No se puede marcar: el nombre de «VARIOS - Otra» no empieza por «NS - » ni por «OG - »\./.test(t) && await fila(x, 'VARIOS - Otra').locator('input.marca').isDisabled(),
@@ -2074,7 +2117,7 @@ async function casosSinc() {
   t = await resultado(x);
   es(casa2.pistas.length === 3 && x.mundo.escrituras.length === 1 && /terminada con 1 playlist sin tocar/.test(t) && /«NS - House»: no se ha tocado\. Al releerla justo antes de escribir no era la misma que vio la simulación \(ahora tiene 3 canciones\)\. Simula otra vez\./.test(t) && /«NS - Techno»: añadidas 5/.test(t),
     'y el resultado lo dice: ' + t.replace(/\n/g, ' ').slice(0, 150));
-  await simula(x.page, 'Simular');
+  await simula(x.page, 'Comprobar cambios');
   await prepara(x);
   es(/tiene 3 canciones\. Se añadirían 7/.test(await fila(x, 'NS - House').innerText()), 'al simular otra vez, la que se añadió a mano ya cuenta como que está (quedan 7 por añadir)');
   await x.ctx.close();
@@ -2125,7 +2168,7 @@ async function casosSinc() {
   es(cw && cw.escr === true && cw.cuota === true && cw.ruta === '/playlists/' + pl(P, 'NS - Techno').id + '/items' && !cw.fin, 'el corte queda apuntado como corte de una escritura');
   t = await x.page.locator('.corte-sp').first().innerText();
   es(/El rechazo fue a una escritura\./.test(t) && /La app no repite una escritura para probar/.test(t) && await boton(x.page, 'Probar ahora (gasta 1 petición)').count() === 0, 'y el aviso no ofrece «Probar ahora»: la app no escribe para probar');
-  es(await boton(x.page, 'Preparar la sincronización (no envía nada)').isDisabled() && /Spotify tiene cortadas las peticiones de la app/.test(await cuerpo(x.page)), 'mientras dura el corte no se puede preparar otra sincronización');
+  es(await x.page.locator('#sinc-conf').count() === 0 && await boton(x.page, 'Seguir a confirmar').count() === 0 && await x.page.locator('.corte-sp').count() > 0, 'mientras dura el corte no se puede preparar otra sincronización');
   jr = archivos(x, REGISTRO).map(a => JSON.parse(a.texto))[0];
   es(!!jr && jr.playlists[0].estado === 'corte' && jr.playlists[0].enviadas_sin_comprobar.length === 5 && jr.playlists[0].anadidas.length === 0, 'y el registro apunta esas 5 como enviadas y sin comprobar');
   await x.ctx.close();
@@ -2147,7 +2190,7 @@ async function casosSinc() {
   x = await nuevo({ playlists: D.copiaBiblio(), scopeSpotify: LECTURA + ' playlist-modify-public' });
   await conectaTodo(x);
   await simula(x.page);
-  es(/Escritura limitada/.test(await x.page.locator('.candado').innerText()) && await boton(x.page, 'Preparar la sincronización (no envía nada)').count() === 0, 'con solo uno de los dos permisos de escritura no se ofrece sincronizar y el indicador no dice «Solo lectura»');
+  es(/Escritura limitada/.test(await x.page.locator('.candado').innerText()) && await boton(x.page, 'Seguir a confirmar').count() === 0, 'con solo uno de los dos permisos de escritura no se ofrece sincronizar y el indicador no dice «Solo lectura»');
   await x.ctx.close();
   }
 
@@ -2174,7 +2217,7 @@ async function casosSinc() {
     'un 201 que solo añade 3 de 5: lo detecta al releer, no repite la escritura y se para: ' + t.replace(/\n/g, ' ').slice(0, 110));
   jr = registro(x);
   es(!!jr && jr.playlists[0].estado === 'nocuadra' && jr.playlists[0].anadidas.length === 3 && jr.playlists[0].enviadas_que_no_se_ven_al_releer.length === 2, 'el registro separa las 3 que están de las 2 que no');
-  await simula(x.page, 'Simular');
+  await simula(x.page, 'Comprobar cambios');
   await prepara(x);
   t = await fila(x, 'NS - Techno').innerText();
   es(/No se puede marcar: la app escribió en ella hace menos de dos minutos y no pudo comprobar del todo cómo quedó: espera a las \d\d:\d\d y simula otra vez\./.test(t) && await fila(x, 'NS - Techno').locator('input.marca').isDisabled(),
@@ -2190,7 +2233,7 @@ async function casosSinc() {
   await confirma(x);
   t = await resultado(x);
   es(x.mundo.escrituras.length === 1 && /no cuadra: de las 5 enviadas se ven 5, 5 de ellas repetidas \(0 antes, 10 ahora\)/.test(t) && /«OG - All»: no se ha tocado/.test(t), 'si aparecen repetidas (Spotify las añade dos veces), lo dice y se para');
-  await simula(x.page, 'Simular');
+  await simula(x.page, 'Comprobar cambios');
   await prepara(x);
   es(/Nada que añadir/.test(await fila(x, 'NS - Techno').innerText()) && x.mundo.escrituras.length === 1, 'y después no propone añadirlas otra vez');
   await x.ctx.close();
@@ -2211,7 +2254,7 @@ async function casosSinc() {
   t = await resultado(x);
   es(x.mundo.escrituras.length === 1 && spDesde(x) === 'GET POST GET GET' && /Spotify respondió 201, pero al releer no cuadra: de las 5 enviadas se ven 0 \(0 antes, 0 ahora\)\. La escritura no se ha repetido\. Spotify puede tardar en enseñar un cambio/.test(t) && techDe(P).pistas.length === 5,
     'si tras la segunda lectura sigue sin verse, se para sin repetir la escritura (en Spotify sí están)');
-  await simula(x.page, 'Simular');
+  await simula(x.page, 'Comprobar cambios');
   await prepara(x);
   es(/Nada que añadir/.test(await fila(x, 'NS - Techno').innerText()) && x.mundo.escrituras.length === 1, 'y la simulación siguiente ya las ve: no propone añadirlas otra vez');
   await x.ctx.close();
@@ -2226,7 +2269,7 @@ async function casosSinc() {
   es(!!jr && jr.playlists[0].estado === 'sincomprobar' && jr.playlists[0].enviadas_sin_comprobar.length === 5 && jr.playlists[0].anadidas.length === 0, 'el registro las apunta como enviadas y sin comprobar');
   x.mundo.opc.itemsFallaTrasEscribir = null;
   antesItems = x.mundo.itemsDe[techDe(P).id];
-  await simula(x.page, 'Simular');
+  await simula(x.page, 'Comprobar cambios');
   await prepara(x);
   es(x.mundo.itemsDe[techDe(P).id] === antesItems + 1 && /Nada que añadir/.test(await fila(x, 'NS - Techno').innerText()) && x.mundo.escrituras.length === 1,
     'aunque la lista de playlists diga que nada ha cambiado, esa playlist se vuelve a pedir a Spotify: no se propone añadir lo que ya está');
@@ -2287,7 +2330,7 @@ async function casosSinc() {
   t = await x.page.locator('#sinc-conf').innerText();
   es(/La simulación tiene más de una hora: simula otra vez\./.test(t) && await x.page.locator('#sinc-conf .acciones .btn', { hasText: /^Confirmar/ }).isDisabled(), 'con una simulación de más de una hora, «Confirmar» se apaga y pide simular otra vez');
   await boton(x.page, 'Cancelar').click();
-  es(await boton(x.page, 'Preparar la sincronización (no envía nada)').isDisabled() && x.mundo.escrituras.length === 0, 'y tampoco deja preparar otra');
+  es(await boton(x.page, 'Seguir a confirmar').isDisabled() && x.mundo.escrituras.length === 0, 'y tampoco deja preparar otra');
   await x.ctx.close();
 
   // ---------- Spotify se ha vuelto a leer después de simular: la simulación ya no vale para sincronizar ----------
@@ -2303,8 +2346,9 @@ async function casosSinc() {
   x = await nuevo({ playlists: P });
   await conectaTodo(x);
   await simula(x.page);
+  await pestana(x.page, 'Mapa de playlists');
   await x.page.locator('select[aria-label="Playlist de Spotify para Raw/UK Garage"]').selectOption({ label: 'NS - Techno' });
-  await simula(x.page, 'Simular');
+  await simula(x.page, 'Comprobar cambios');
   await prepara(x);
   const dos = fila(x, 'NS - Techno');
   es(await dos.count() === 2 && /No se puede marcar: hay 2 playlists de rekordbox que apuntan a «NS - Techno»\./.test(await dos.nth(0).innerText()) && /hay 2 playlists de rekordbox/.test(await dos.nth(1).innerText()) &&
@@ -2329,7 +2373,7 @@ async function casosSinc() {
     '«Parar» durante el primer lote: ese lote se termina y se comprueba, y el segundo no sale: ' + t.replace(/\n/g, ' ').slice(0, 110));
   jr = registro(x);
   es(!!jr && jr.playlists[0].estado === 'parada' && jr.playlists[0].anadidas.length === 100, 'el registro lleva las 100 añadidas');
-  await simula(x.page, 'Simular');
+  await simula(x.page, 'Comprobar cambios');
   await prepara(x);
   es(/tiene 100 canciones\. Se añadirían 30\./.test(await fila(x, 'OG - Larga').innerText()), 'la simulación siguiente propone las 30 que faltan');
   await marca(x, 'NS - House');
@@ -2343,7 +2387,7 @@ async function casosSinc() {
   es(x.mundo.escrituras.length === 2 && spDesde(x) === 'GET POST GET' && larga2.pistas.length === 100 && /parada\. La paraste antes de empezar con «OG - Larga»\./.test(t) && /«NS - House»: añadidas 8/.test(t) && /«OG - Larga»: no se ha tocado/.test(t),
     '«Parar» durante una playlist: esa se termina y la siguiente ni se relee');
   x.mundo.opc.escritura = null;
-  await simula(x.page, 'Simular');
+  await simula(x.page, 'Comprobar cambios');
   await prepara(x);
   await marca(x, 'OG - Larga');
   await confirma(x);
@@ -2526,7 +2570,7 @@ async function casosSinc() {
   await libre(x);
   es(techDe(P).pistas.length === 5 && new Set(uris(techDe(P))).size === 5 && /completa: añadidas 5 canciones/.test(await resultado(x)) && archivos(x, /^\/registro\/sincronizacion-/).length === 2, 'la primera termina bien, sin duplicados, y los dos testigos quedan cerrados');
   x.mundo.opc.escritura = null;
-  await simula(y.page, 'Simular otra vez');
+  await simula(y.page, 'Comprobar otra vez');
   await prepara(y); await marca(y, 'OG - All');
   await confirma(y);
   es(x.mundo.escrituras.length === 2 && pl(P, 'OG - All').pistas.length === 4 && /completa: añadidas 2 canciones en 1 playlist/.test(await resultado(y)), 'y cuando la primera ha cerrado, el otro dispositivo ya puede sincronizar');
@@ -2555,6 +2599,111 @@ async function casosSinc() {
   await x.ctx.close();
 }
 
+// v0.7.0: la pantalla nueva. Inicio con sus tarjetas, los pasos de A y B (Comprobar › Revisar › Confirmar › Hecho),
+// «Más», el indicador corto y que los avisos y las barras fijas no estorben. Lo que se escribe lo prueban los bloques de antes.
+async function casosPantalla() {
+  console.log('Pantalla (v0.7.0)');
+  const IPHONE = Object.assign({}, devices['iPhone 14'], { defaultBrowserType: undefined });
+  const libre = x => x.page.waitForFunction(() => !window.SS.estado.tarea, null, { timeout: 90000 });
+  const lista = favs => ({ v: 1, t: Date.now() - 60000, lector: '1.1.0', fav: favs.map(f => [f.id, f.texto, f.dur, f.estado]), dow: D.sxDow, pag: [1, 1], mal: [] });
+  const paso = x => x.page.locator('.pasos .paso.actual').innerText();
+  const abre = async favs => {
+    const P = D.copiaBiblio(null);
+    const x = await nuevo({ playlists: P }, IPHONE);
+    x.mundo.pon('/soundeo/soundeo-20261127-100000.json', JSON.stringify(lista(favs)));
+    await conecta(x.page, 'Dropbox'); await conecta(x.page, 'Spotify');
+    await x.page.waitForFunction(() => /como Prueba/.test(document.body.innerText), null, { timeout: 15000 });
+    await eligeXml(x.page);
+    x.P = P;
+    return x;
+  };
+
+  // ---------- Recién conectado: Cuentas está en Más, y el indicador corto sigue diciendo lo suyo ----------
+  let x = await abre(D.sxFav);
+  es(await x.page.evaluate(() => window.SS.estado.vista) === 'cuentas' && await x.page.locator('nav.pestanas .pestana.activa').innerText() === 'Más' && await x.page.locator('.cab-titulo').innerText() === 'Cuentas y ajustes',
+    'tras conectar se queda en Más › Cuentas y ajustes, con la pestaña Más marcada');
+  const cand = x.page.locator('.candado');
+  es(/Escritura limitada/.test(await cand.innerText()) && (await cand.boundingBox()).width <= 44 && await cand.getAttribute('title') === 'Escritura limitada', 'con «‹» el indicador es solo el candado, pero sigue diciendo «Escritura limitada» (texto oculto y al pasar por encima)');
+  await cand.click();
+  es(/solo deja salir dos cosas/.test(await x.page.locator('.candado-panel').innerText()), 'y tocándolo abre el mismo panel');
+  await cand.click();
+
+  // ---------- Inicio: una tarjeta por botón, con su estado y un solo botón ----------
+  await pestana(x.page, 'Inicio');
+  await x.page.waitForFunction(() => !!window.SS.estado.sx, null, { timeout: 15000 });
+  let t = await cuerpo(x.page);
+  es(/Soundeo → Spotify/.test(t) && /rekordbox → Spotify/.test(t) && /Lista de Soundeo del .*: 10 favoritos, 4 descargados\./.test(t) && /XML de rekordbox del 23\/11\/2026 14:05 · 6 playlists\./.test(t),
+    'Inicio enseña las dos tarjetas, de cuándo es la lista de Soundeo y el XML');
+  es(/Solo lectura|Escritura limitada/.test(await x.page.locator('.candado').innerText()) && (await x.page.locator('.candado').boundingBox()).width > 100 && /SynchroSound/.test(await x.page.locator('.nombre-app').innerText()),
+    'en Inicio el indicador va entero, junto al nombre');
+  es(await x.page.locator('nav.pestanas .pestana').count() === 3 && await x.page.locator('nav.pestanas .pestana.activa').innerText() === 'Inicio', 'abajo, tres pestañas: Inicio, Sin repartir y Más');
+  es(x.mundo.escrituras.length === 0 && x.mundo.spGets <= 1, 'abrir Inicio no pide nada a Spotify (solo el nombre de la cuenta al conectar)');
+  // B desde su tarjeta: comprobar lleva al paso «Revisar», con «Por revisar» a la vista
+  await x.page.getByRole('button', { name: 'Comprobar cambios de Soundeo', exact: true }).click();
+  await x.page.waitForFunction(() => !window.SS.estado.tarea && !!window.SS.estado.simB, null, { timeout: 120000 });
+  es(await x.page.evaluate(() => window.SS.estado.vista) === 'b' && await paso(x) === 'Revisar' && await x.page.locator('.filtro.cat-rev.activo').count() === 1,
+    '«Comprobar cambios» desde Inicio lleva a Soundeo, paso «Revisar», con la lista «Por revisar»');
+  t = await x.page.locator('.lista:not(.mapa)').innerText();
+  es(/Dudosas: 1/.test(t) && /Midnigth Train/.test(t) && /Con aviso: \d/.test(t) && /Paper Lanterns/.test(t) && !/Cobalt Avenue/.test(t), '«Por revisar» junta las dudosas y las seguras con aviso, y nada más');
+  es(x.mundo.escrituras.length === 0 && await x.page.locator('#sincb-conf').count() === 0, 'comprobar no escribe nada ni prepara nada mientras haya algo que revisar');
+  const barra = await x.page.locator('.accion-fija').boundingBox(), vh = x.page.viewportSize().height;
+  es(await boton(x.page, 'Seguir a confirmar').isEnabled() && barra && barra.y + barra.height <= vh + 1 && barra.y > vh / 2, '«Seguir a confirmar» va en una barra fija abajo, a la vista');
+  const revIds = await x.page.evaluate(() => window.SS.estado.simB.unicas.filter(u => u.estado === 'duda' || (u.estado === 'add' && !u.porTi && u.elegida && (u.elegida.r.riesgo || 0) > 0)).map(u => u.sx.id));
+  // los pasos: a confirmar y vuelta
+  await boton(x.page, 'Seguir a confirmar').click();
+  await x.page.waitForSelector('#sincb-conf');
+  es(await paso(x) === 'Confirmar' && await x.page.locator('#sincb-conf input.marca:checked').count() === 0 && /Nada viene marcado/.test(await x.page.locator('#sincb-conf').innerText()), 'en «Confirmar» no viene nada marcado, y lo dice');
+  const conf = x.page.locator('#sincb-conf .acciones .btn', { hasText: /^Confirmar/ });
+  const cb = await conf.boundingBox();
+  es(await conf.isDisabled() && cb && cb.y + cb.height <= vh + 1, 'el botón de confirmar va fijo abajo y apagado mientras no haya nada marcado');
+  es(!/Antes de escribir se guarda una copia/.test(await x.page.locator('#sincb-conf').innerText()), 'las reglas de confirmar van plegadas');
+  await x.page.locator('#sincb-conf').getByRole('button', { name: 'Qué pasa al confirmar', exact: true }).click();
+  es(/Antes de escribir se guarda una copia en Dropbox/.test(await x.page.locator('#sincb-conf').innerText()), 'y se despliegan con «Qué pasa al confirmar»');
+  await x.page.getByRole('button', { name: 'Volver a revisar', exact: true }).click();
+  es(await paso(x) === 'Revisar' && await x.page.locator('#sincb-conf').count() === 0 && await x.page.evaluate(() => window.SS.estado.planB === null), 'desde «Confirmar» se vuelve a «Revisar» (y lo preparado se descarta)');
+  await x.page.getByRole('button', { name: 'Ir a confirmar', exact: true }).click();
+  await x.page.waitForSelector('#sincb-conf');
+  await boton(x.page, 'Marcar añadir en todas').click();
+  await conf.click();
+  await libre(x);
+  es(await paso(x) === 'Hecho' && /Última sincronización \(.*\): de Soundeo completa: añadidas \d+ y quitadas 0/.test(await x.page.locator('#sinc-res').innerText()) && await boton(x.page, 'Comprobar cambios').isEnabled(),
+    'tras sincronizar, paso «Hecho»: lo que pasó arriba y «Comprobar cambios» abajo');
+  // Inicio lo resume
+  await pestana(x.page, 'Inicio');
+  es(/Última sincronización \(.*\): de Soundeo completa/.test(await x.page.locator('.ultima').innerText()), 'Inicio dice cuál fue la última sincronización');
+  // Más: lo de casi nunca
+  await pestana(x.page, 'Más');
+  t = await cuerpo(x.page);
+  es(['Cuentas y ajustes', 'XML de rekordbox', 'Mapa de playlists', 'Playlists de Soundeo', 'Búsquedas al día', 'Lector de Soundeo', 'Copia completa de Spotify', 'Diagnóstico', 'Qué puede tocar la app'].every(n => t.indexOf(n) >= 0), 'Más tiene cuentas, mapas, tope, lector, copia, diagnóstico y qué puede tocar la app');
+  await x.page.getByRole('button', { name: 'Búsquedas al día', exact: true }).click();
+  es(await x.page.evaluate(() => window.SS.estado.vista) === 'cuentas' && (await x.page.locator('#tope-busq').boundingBox()).y < vh, '«Búsquedas al día» abre Cuentas y ajustes en su sitio');
+  await pestana(x.page, 'Más');
+  await x.page.getByRole('button', { name: 'Qué puede tocar la app', exact: true }).click();
+  es(/solo deja salir dos cosas/.test(await cuerpo(x.page)) && /user-library-modify/.test(await cuerpo(x.page)), '«Qué puede tocar la app» explica lo mismo que el panel del indicador');
+  // los avisos flotan y no tapan los toques
+  es(await x.page.evaluate(() => getComputedStyle(document.querySelector('.avisos')).pointerEvents) === 'none' && await x.page.evaluate(() => getComputedStyle(document.querySelector('.avisos')).position) === 'fixed', 'los avisos flotan sin empujar la página y dejan pasar los toques');
+  es(x.consola.length === 0, 'sin errores en la consola: ' + x.consola.join(' | '));
+  await x.ctx.close();
+
+  // ---------- Sin nada que revisar, «Comprobar» va directo a confirmar (sin marcar nada) ----------
+  x = await abre(D.sxFav.filter(f => revIds.indexOf(f.id) < 0));
+  await pestana(x.page, 'Soundeo a Spotify');
+  await x.page.waitForFunction(() => !!window.SS.estado.sx && !window.SS.sxMirando(), null, { timeout: 15000 });
+  await boton(x.page, 'Comprobar cambios').click();
+  await x.page.waitForFunction(() => !window.SS.estado.tarea && !!window.SS.estado.simB, null, { timeout: 120000 });
+  es(await x.page.locator('#sincb-conf').count() === 1 && await paso(x) === 'Confirmar' && await x.page.locator('#sincb-conf input.marca:checked').count() === 0 && x.mundo.escrituras.length === 0,
+    'sin dudosas, avisos ni quitadas a mano, «Comprobar» enseña ya la pantalla de confirmar, sin nada marcado y sin enviar nada');
+  await boton(x.page, 'Marcar añadir en todas').click();
+  await x.page.locator('#sincb-conf .acciones .btn', { hasText: /^Confirmar/ }).click();
+  await libre(x);
+  await boton(x.page, 'Comprobar cambios').click();
+  await x.page.waitForFunction(() => !window.SS.estado.tarea && !!window.SS.estado.simB, null, { timeout: 120000 });
+  es(await paso(x) === 'Revisar' && await x.page.locator('#sincb-conf').count() === 0 && await x.page.locator('.filtro.cat-add.activo').count() === 1 && (await numeros(x.page)).add === 0,
+    'y con todo al día se queda en «Revisar»: no hay nada que confirmar');
+  es(x.consola.length === 0, 'sin errores en la consola: ' + x.consola.join(' | '));
+  await x.ctx.close();
+}
+
 (async () => {
   const exe = process.env.CHROME;
   navegador = await chromium.launch(exe ? { executablePath: exe } : {});
@@ -2563,17 +2712,19 @@ async function casosSinc() {
     // SOLO=escritura pasa solo las pruebas de la sincronización (unos minutos menos); SOLO=tope, las del tope de
     // búsquedas; SOLO=soundeo, las del lector y la simulación de B; SOLO=sincb, las de sincronizar B; SOLO=estrella, las de «Quitar ★»; sin SOLO se pasa todo.
     const SOLO = process.env.SOLO || '';
-    if (!SOLO) {
+    // SOLO=flujo pasa solo los tres flujos completos; SOLO=casos, los casos sueltos; SOLO=pantalla, los de la pantalla (v0.7.0).
+    if (!SOLO || SOLO === 'flujo') {
       await flujoCompleto('Flujo completo en escritorio', { viewport: { width: 1100, height: 800 } }, '-pc');
       await flujoCompleto('Flujo completo emulando iPhone', Object.assign({}, devices['iPhone 14'], { defaultBrowserType: undefined }), '-iphone');
       await flujoCompleto('Flujo completo en modo oscuro', { viewport: { width: 900, height: 800 }, colorScheme: 'dark' }, '-oscuro');
-      await casos();
     }
+    if (!SOLO || SOLO === 'casos') await casos();
     if (!SOLO || SOLO === 'tope') await casosTope();
     if (!SOLO || SOLO === 'soundeo') await casosSoundeo();
     if (!SOLO || SOLO === 'sincb') await casosSincB();
     if (!SOLO || SOLO === 'estrella') await casosEstrella();
     if (!SOLO || SOLO === 'escritura') await casosSinc();
+    if (!SOLO || SOLO === 'pantalla') await casosPantalla();
   } catch (e) { mal++; console.log('  ERROR en las pruebas: ' + (e.stack || e)); }
   await navegador.close();
   console.log('Extremo a extremo: ' + ok + ' comprobaciones bien, ' + mal + ' mal.');
