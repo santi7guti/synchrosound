@@ -91,7 +91,7 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
 
   // --- arranque ---
   let t = await cuerpo(page);
-  es(/v0\.7\.1/.test(t), 'se ve el número de versión');
+  es(/v0\.7\.2/.test(t), 'se ve el número de versión');
   es(/Solo lectura/.test(t), 'se ve el indicador de solo lectura');
   es(/Sin conectar en este dispositivo/.test(t), 'empieza sin conectar');
   await foto(page, 'cuentas-vacio' + sufijo);
@@ -361,7 +361,7 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
   await pestana(page, 'Diagnóstico');
   const diag = await page.locator('#diag').inputValue();
   es(/Permiso de escritura en este dispositivo: sí/.test(diag) && /Sincronización: sin hacer/.test(diag) && /añade a «NS -» y «OG -»; añade y quita en Sound All, Sound Down y Sound Try; todo con confirmación/.test(diag), 'el diagnóstico dice si hay permiso de escritura y si se ha sincronizado');
-  es(/SynchroSound 0\.7\.1/.test(diag) && /buscador v5/.test(diag) && /escrituras enviadas: 0/.test(diag) && /Simulación/.test(diag) && diag.indexOf('Dudosas (' + (nD - 2) + ')') >= 0, 'el diagnóstico lleva versión, recuentos y dudosas');
+  es(/SynchroSound 0\.7\.2/.test(diag) && /buscador v5/.test(diag) && /escrituras enviadas: 0/.test(diag) && /Simulación/.test(diag) && diag.indexOf('Dudosas (' + (nD - 2) + ')') >= 0, 'el diagnóstico lleva versión, recuentos y dudosas');
   const usoLs = await page.evaluate(() => JSON.parse(localStorage.getItem('ss.uso')).n);
   es(usoLs === mundo.spGets && diag.indexOf('Peticiones a Spotify hoy: ' + usoLs + ' entre todos tus dispositivos (este: ' + usoLs + ')') >= 0, 'el contador del día coincide con lo que ha recibido Spotify (' + usoLs + ' y ' + mundo.spGets + ')');
   es(/; \d+ peticiones a Spotify\n  playlists releídas: «NS - Techno»\n/.test(diag), 'el diagnóstico dice qué playlists se han releído');
@@ -377,7 +377,7 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
   es(diag.indexOf('usuario_prueba') < 0 && diag.indexOf('ejemplo.test') < 0, 'el diagnóstico no lleva el usuario ni el correo');
   await boton(page, 'Copiar').click();
   const porta = await page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
-  if (porta !== null) es(porta.indexOf('SynchroSound 0.7.1') === 0, 'el botón Copiar copia el diagnóstico');
+  if (porta !== null) es(porta.indexOf('SynchroSound 0.7.2') === 0, 'el botón Copiar copia el diagnóstico');
   await foto(page, 'diagnostico' + sufijo);
 
   // --- el candado ---
@@ -1597,8 +1597,8 @@ async function casosSincB(soloOrden) {
     es(o.all.fuera === 2 && o.all.puede && o.down.fuera === 2 && o.down.puede && !o.try.cambia && await x.page.locator('#sincb-conf .plan-orden input.marca').count() === 2 && await x.page.locator('#sincb-conf input.marca:checked').count() === 0 &&
       /Ordenar Sound All: lo más nuevo arriba/.test(t) && /Ordenar Sound Down: lo más nuevo arriba/.test(t) && !/Ordenar Sound Try/.test(t) && /No está en su orden: 2 canciones están fuera de su sitio\./.test(await filaB(x, 'Sound All').innerText()),
       'Sound All y Sound Down, al revés: cada una con su casilla de ordenar, sin marcar; Sound Try ya está en su orden y no la tiene');
-    await boton(x.page, 'Marcar añadir en todas').click();
-    es(await x.page.locator('#sincb-conf .plan-orden input.marca:checked').count() === 0 && /^Confirmar: añadir 8 y quitar 0$/.test(await botonConf(x)), '«Marcar añadir en todas» no marca ordenar');
+    await boton(x.page, 'Marcar todas').click();
+    es(await x.page.locator('#sincb-conf .plan-orden input.marca:checked').count() === 0 && /^Confirmar: añadir 8 y quitar 0$/.test(await botonConf(x)), '«Marcar todas» no marca ordenar');
     await confirma(x);
     let w = x.mundo.escrituras;
     // todo lo que se añade es más viejo que lo que ya estaba: va detrás, al final (sin posición)
@@ -1649,7 +1649,7 @@ async function casosSincB(soloOrden) {
     await prepara(x);
     o = await ordenes(x);
     es(!o.all.cambia && !o.down.cambia && !o.try.cambia && await x.page.locator('#sincb-conf .plan-orden').count() === 0, 'si ya están en su orden, no sale nada de ordenar');
-    await boton(x.page, 'Marcar añadir en todas').click();
+    await boton(x.page, 'Marcar todas').click();
     es(/Marcado: añadir 9 canciones y quitar 0, en 3 playlists\. Gasta 5 escrituras/.test(await x.page.locator('#sincb-total').innerText()), 'lo que va en dos sitios gasta una escritura por sitio, y el total lo cuenta: ' + await x.page.locator('#sincb-total').innerText());
     await confirma(x);
     w = x.mundo.escrituras;
@@ -1668,7 +1668,7 @@ async function casosSincB(soloOrden) {
     x = await abre({ cambios: desorden(), mundo: { orden: { estado: 403, mensaje: 'No puedes' } } });
     await simulaB(x);
     await prepara(x);
-    await boton(x.page, 'Marcar añadir en todas').click();
+    await boton(x.page, 'Marcar todas').click();
     await marcaOrden(x, 'Sound All');
     await confirma(x);
     t = await resultado(x);
@@ -1681,7 +1681,7 @@ async function casosSincB(soloOrden) {
     x = await abre({ cambios: desorden(), mundo: { orden: { pierde: 1 } } });
     await simulaB(x);
     await prepara(x);
-    await boton(x.page, 'Marcar añadir en todas').click();
+    await boton(x.page, 'Marcar todas').click();
     await marcaOrden(x, 'Sound All');
     await confirma(x);
     t = await resultado(x);
@@ -1734,7 +1734,7 @@ async function casosSincB(soloOrden) {
   let pq = await planQ(x);
   es(pq.all.add === 4 && pq.down.add === 3 && pq.try.add === 2 && pq.all.q === '' && pq.down.q === '' && pq.try.q === '' && await x.page.locator('.plan-quita li').count() === 0, 'la primera vez solo hay cosas que añadir (4, 3 y 2); nada que quitar: ' + JSON.stringify(pq));
   es(/Sound All → Sound All/.test(t) && /Se añadirían 4 \(1 con aviso\)\./.test(t) && /Solo se quita lo que marcas aquí, canción a canción, y solo canciones que la app tiene apuntadas como pareja de un favorito tuyo/.test(t), 'cada playlist con lo que se añadiría, y las reglas a la vista');
-  await boton(x.page, 'Marcar añadir en todas').click();
+  await boton(x.page, 'Marcar todas').click();
   es(/Marcado: añadir 9 canciones y quitar 0, en 3 playlists\. Gasta 3 escrituras/.test(await x.page.locator('#sincb-total').innerText()), 'el total dice cuánto se añade, cuánto se quita y cuánto gasta');
   await confirma(x);
   let w = x.mundo.escrituras;
@@ -1801,6 +1801,13 @@ async function casosSincB(soloOrden) {
     /añadidas 0 y quitadas 0 \(1 sin quitar de Sound Try: todavía no está en Sound Down\) en 1 playlist/.test(await cuerpo(x.page)), 'una descargada no sale de Sound Try mientras no esté en Sound Down: no se envía nada, y se dice');
   await simulaB(x);
   await prepara(x);
+  // v0.7.2: «Marcar todas» marca de una vez añadir y quitar (todas las casillas); «Desmarcar todo» las quita todas
+  await boton(x.page, 'Marcar todas').click();
+  es(await x.page.locator('#sincb-conf input.marca:not(:checked)').count() === 0 && await x.page.locator('#sincb-conf .plan-quita input.marca:checked').count() === 3 &&
+    /Marcado: añadir 1 canción y quitar 3, en 3 playlists\./.test(await x.page.locator('#sincb-total').innerText()) && /^Confirmar: añadir 1 y quitar 3$/.test(await x.page.locator('#sincb-conf .acciones .btn', { hasText: /^Confirmar/ }).innerText()) &&
+    await boton(x.page, 'Marcar todas').isDisabled() && x.mundo.escrituras.length === nW, '«Marcar todas» marca todas las casillas, las de añadir y las de quitar, sin enviar nada');
+  await boton(x.page, 'Desmarcar todo').click();
+  es(await x.page.locator('#sincb-conf input.marca:checked').count() === 0 && /Nada marcado: no se envía nada\./.test(await x.page.locator('#sincb-total').innerText()), '«Desmarcar todo» deja todo sin marcar');
   await marcaAnadir(x, 'Sound Down');
   await marcaQuitar(x, 'Sound Try', 'Paper Lanterns');
   await marcaQuitar(x, 'Sound Try', 'Solo Me Gusta');
@@ -2180,7 +2187,7 @@ async function casosSinc() {
   es(t.indexOf(antes[0].ruta.split('/').pop()) >= 0 && t.indexOf(regs[0].ruta.split('/').pop()) >= 0, 'el resultado nombra la copia y el registro');
   await pestana(x.page, 'Diagnóstico');
   dg = await x.page.locator('#diag').inputValue();
-  es(/escrituras enviadas: 1;/.test(dg) && /Sincronización: [^\n]* \(v0\.7\.1\): completa: añadidas 5 canciones en 1 playlist[^\n]*\n  copia previa: antes-de-sincronizar-[^\n]*; registro: sincronizacion-[^\n]*\n  NS - Techno \(pública\): ok; pedidas 5; antes 0; después 5; añadidas 5\n    lote 1: 5; enviado: sí, una vez; respuesta: 201; sello nuevo: sí; relecturas: 1; cuadra: sí; se ven: 5 de 5\n/.test(dg), 'y el diagnóstico lleva la sincronización entera');
+  es(/escrituras enviadas: 1;/.test(dg) && /Sincronización: [^\n]* \(v0\.7\.2\): completa: añadidas 5 canciones en 1 playlist[^\n]*\n  copia previa: antes-de-sincronizar-[^\n]*; registro: sincronizacion-[^\n]*\n  NS - Techno \(pública\): ok; pedidas 5; antes 0; después 5; añadidas 5\n    lote 1: 5; enviado: sí, una vez; respuesta: 201; sello nuevo: sí; relecturas: 1; cuadra: sí; se ven: 5 de 5\n/.test(dg), 'y el diagnóstico lleva la sincronización entera');
   es((await x.page.evaluate(() => JSON.parse(localStorage.getItem('ss.uso')).n)) === x.mundo.spGets + 1, 'la escritura cuenta en las peticiones del día');
   await x.page.locator('.candado').click();
   t = await x.page.locator('.candado-panel').innerText();
@@ -2818,7 +2825,7 @@ async function casosPantalla() {
   es(await paso(x) === 'Revisar' && await x.page.locator('#sincb-conf').count() === 0 && await x.page.evaluate(() => window.SS.estado.planB === null), 'desde «Confirmar» se vuelve a «Revisar» (y lo preparado se descarta)');
   await x.page.getByRole('button', { name: 'Ir a confirmar', exact: true }).click();
   await x.page.waitForSelector('#sincb-conf');
-  await boton(x.page, 'Marcar añadir en todas').click();
+  await boton(x.page, 'Marcar todas').click();
   await conf.click();
   await libre(x);
   es(await paso(x) === 'Hecho' && /Última sincronización \(.*\): de Soundeo completa: añadidas \d+ y quitadas 0/.test(await x.page.locator('#sinc-res').innerText()) && await boton(x.page, 'Comprobar cambios').isEnabled(),
@@ -2848,7 +2855,7 @@ async function casosPantalla() {
   await x.page.waitForFunction(() => !window.SS.estado.tarea && !!window.SS.estado.simB, null, { timeout: 120000 });
   es(await x.page.locator('#sincb-conf').count() === 1 && await paso(x) === 'Confirmar' && await x.page.locator('#sincb-conf input.marca:checked').count() === 0 && x.mundo.escrituras.length === 0,
     'sin dudosas, avisos ni quitadas a mano, «Comprobar» enseña ya la pantalla de confirmar, sin nada marcado y sin enviar nada');
-  await boton(x.page, 'Marcar añadir en todas').click();
+  await boton(x.page, 'Marcar todas').click();
   await x.page.locator('#sincb-conf .acciones .btn', { hasText: /^Confirmar/ }).click();
   await libre(x);
   await boton(x.page, 'Comprobar cambios').click();
