@@ -127,9 +127,10 @@ const arbol = {
   },
   og: { 'ALL': ['cobalt', 'signal', 'tondo', 'silence'], 'Classics': ['signal'] },
 };
-// «extra» = {pistas: [...], og: {nombre: [pistas]}}: canciones y playlists Old Gems de más, solo para ese XML.
+// «extra» = {pistas: [...], og: {nombre: [pistas]}, ns: {nombre: [pistas]}}: canciones de más y playlists Old Gems o
+// New School de más o cambiadas (v0.8.0: para mover canciones de una playlist a otra), solo para ese XML.
 function xml(extra) {
-  const todas = rbPistas.concat((extra && extra.pistas) || []), og = Object.assign({}, arbol.og, (extra && extra.og) || {});
+  const todas = rbPistas.concat((extra && extra.pistas) || []), og = Object.assign({}, arbol.og, (extra && extra.og) || {}), ns = Object.assign({}, arbol.ns, (extra && extra.ns) || {});
   const pl = (nombre, claves) => '      <NODE Name="' + esc(nombre) + '" Type="1" KeyType="0" Entries="' + claves.length + '">\r\n' +
     claves.map(k => '        <TRACK Key="' + (typeof k === 'string' ? R[k] : k).id + '"/>\r\n').join('') + '      </NODE>\r\n';
   return '<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<DJ_PLAYLISTS Version="1.0.0">\r\n' +
@@ -140,7 +141,7 @@ function xml(extra) {
       '      <TEMPO Inizio="0.1" Bpm="130.00" Metro="4/4" Battito="1"/>\r\n    </TRACK>\r\n').join('') +
     '  </COLLECTION>\r\n  <PLAYLISTS>\r\n    <NODE Type="0" Name="ROOT" Count="4">\r\n' +
     '     <NODE Name="New School (From 01.25)" Type="0" Count="5">\r\n' +
-    Object.keys(arbol.ns).map(n => pl(n, arbol.ns[n])).join('') +
+    Object.keys(ns).map(n => pl(n, ns[n])).join('') +
     '      <NODE Name="Old Gems" Type="0" Count="' + Object.keys(og).length + '">\r\n' + Object.keys(og).map(n => pl(n, og[n])).join('') + '      </NODE>\r\n' +
     '     </NODE>\r\n' +
     '     <NODE Name="Otra Carpeta" Type="0" Count="1">\r\n' + pl('Viejas', ['vieja', 'glass']) + '     </NODE>\r\n' +

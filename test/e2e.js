@@ -91,7 +91,7 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
 
   // --- arranque ---
   let t = await cuerpo(page);
-  es(/v0\.7\.2/.test(t), 'se ve el número de versión');
+  es(/v0\.8\.0/.test(t), 'se ve el número de versión');
   es(/Solo lectura/.test(t), 'se ve el indicador de solo lectura');
   es(/Sin conectar en este dispositivo/.test(t), 'empieza sin conectar');
   await foto(page, 'cuentas-vacio' + sufijo);
@@ -360,8 +360,8 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
   // --- diagnóstico ---
   await pestana(page, 'Diagnóstico');
   const diag = await page.locator('#diag').inputValue();
-  es(/Permiso de escritura en este dispositivo: sí/.test(diag) && /Sincronización: sin hacer/.test(diag) && /añade a «NS -» y «OG -»; añade y quita en Sound All, Sound Down y Sound Try; todo con confirmación/.test(diag), 'el diagnóstico dice si hay permiso de escritura y si se ha sincronizado');
-  es(/SynchroSound 0\.7\.2/.test(diag) && /buscador v5/.test(diag) && /escrituras enviadas: 0/.test(diag) && /Simulación/.test(diag) && diag.indexOf('Dudosas (' + (nD - 2) + ')') >= 0, 'el diagnóstico lleva versión, recuentos y dudosas');
+  es(/Permiso de escritura en este dispositivo: sí/.test(diag) && /Sincronización: sin hacer/.test(diag) && /añade a «NS -» y «OG -» y quita de ellas lo que muevas en rekordbox; añade y quita en Sound All, Sound Down y Sound Try; todo con confirmación/.test(diag), 'el diagnóstico dice si hay permiso de escritura y si se ha sincronizado');
+  es(/SynchroSound 0\.8\.0/.test(diag) && /buscador v5/.test(diag) && /escrituras enviadas: 0/.test(diag) && /Simulación/.test(diag) && diag.indexOf('Dudosas (' + (nD - 2) + ')') >= 0, 'el diagnóstico lleva versión, recuentos y dudosas');
   const usoLs = await page.evaluate(() => JSON.parse(localStorage.getItem('ss.uso')).n);
   es(usoLs === mundo.spGets && diag.indexOf('Peticiones a Spotify hoy: ' + usoLs + ' entre todos tus dispositivos (este: ' + usoLs + ')') >= 0, 'el contador del día coincide con lo que ha recibido Spotify (' + usoLs + ' y ' + mundo.spGets + ')');
   es(/; \d+ peticiones a Spotify\n  playlists releídas: «NS - Techno»\n/.test(diag), 'el diagnóstico dice qué playlists se han releído');
@@ -377,7 +377,7 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
   es(diag.indexOf('usuario_prueba') < 0 && diag.indexOf('ejemplo.test') < 0, 'el diagnóstico no lleva el usuario ni el correo');
   await boton(page, 'Copiar').click();
   const porta = await page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
-  if (porta !== null) es(porta.indexOf('SynchroSound 0.7.2') === 0, 'el botón Copiar copia el diagnóstico');
+  if (porta !== null) es(porta.indexOf('SynchroSound 0.8.0') === 0, 'el botón Copiar copia el diagnóstico');
   await foto(page, 'diagnostico' + sufijo);
 
   // --- el candado ---
@@ -2187,7 +2187,7 @@ async function casosSinc() {
   es(t.indexOf(antes[0].ruta.split('/').pop()) >= 0 && t.indexOf(regs[0].ruta.split('/').pop()) >= 0, 'el resultado nombra la copia y el registro');
   await pestana(x.page, 'Diagnóstico');
   dg = await x.page.locator('#diag').inputValue();
-  es(/escrituras enviadas: 1;/.test(dg) && /Sincronización: [^\n]* \(v0\.7\.2\): completa: añadidas 5 canciones en 1 playlist[^\n]*\n  copia previa: antes-de-sincronizar-[^\n]*; registro: sincronizacion-[^\n]*\n  NS - Techno \(pública\): ok; pedidas 5; antes 0; después 5; añadidas 5\n    lote 1: 5; enviado: sí, una vez; respuesta: 201; sello nuevo: sí; relecturas: 1; cuadra: sí; se ven: 5 de 5\n/.test(dg), 'y el diagnóstico lleva la sincronización entera');
+  es(/escrituras enviadas: 1;/.test(dg) && /Sincronización: [^\n]* \(v0\.8\.0\): completa: añadidas 5 canciones en 1 playlist[^\n]*\n  copia previa: antes-de-sincronizar-[^\n]*; registro: sincronizacion-[^\n]*\n  NS - Techno \(pública\): ok; pedidas 5; antes 0; después 5; añadidas 5\n    lote 1: 5; enviado: sí, una vez; respuesta: 201; sello nuevo: sí; relecturas: 1; cuadra: sí; se ven: 5 de 5\n/.test(dg), 'y el diagnóstico lleva la sincronización entera');
   es((await x.page.evaluate(() => JSON.parse(localStorage.getItem('ss.uso')).n)) === x.mundo.spGets + 1, 'la escritura cuenta en las peticiones del día');
   await x.page.locator('.candado').click();
   t = await x.page.locator('.candado-panel').innerText();
@@ -2763,6 +2763,188 @@ async function casosSinc() {
 
 // v0.7.0: la pantalla nueva. Inicio con sus tarjetas, los pasos de A y B (Comprobar › Revisar › Confirmar › Hecho),
 // «Más», el indicador corto y que los avisos y las barras fijas no estorben. Lo que se escribe lo prueban los bloques de antes.
+// ================= v0.8.0: el botón A quita de una «NS -»/«OG -» lo que en rekordbox se ha movido a otra =================
+async function casosQuitaA() {
+  console.log('Quitar de NS/OG lo movido en rekordbox (botón A, v0.8.0)');
+  let x, t, w, dg, P, ev0, ev, m, j;
+  const libre = y => y.page.waitForFunction(() => !window.SS.estado.tarea, null, { timeout: 90000 });
+  const conectaTodo = async y => {
+    await conecta(y.page, 'Dropbox'); await conecta(y.page, 'Spotify');
+    await y.page.waitForFunction(() => /como Prueba/.test(document.body.innerText), null, { timeout: 15000 });
+    await eligeXml(y.page);
+  };
+  const prepara = async y => { await boton(y.page, 'Seguir a confirmar').click(); await y.page.waitForSelector('#sinc-conf'); };
+  const filaA = (y, nombre) => y.page.locator('#sinc-conf li.fila').filter({ has: y.page.locator('.fila-titulo', { hasText: new RegExp('→ ' + nombre + '$') }) });
+  const totalA = y => y.page.locator('#sinc-total').innerText();
+  const botonConf = y => y.page.locator('#sinc-conf .acciones .btn', { hasText: /^Confirmar/ });
+  const confirma = async y => { await botonConf(y).click(); await libre(y); };
+  const pl = (lista, nombre) => lista.find(p => p.name === nombre);
+  const uris = p => p.pistas.map(e => e.t.uri);
+  const rutaDe = p => '/v1/playlists/' + p.id + '/items';
+  const archivos = (y, re) => Array.from(y.mundo.archivos.values()).filter(a => re.test(a.ruta)).sort((a, b) => a.ruta.localeCompare(b.ruta));
+  const ANTES = /^\/copias\/antes-de-sincronizar-/, REGISTRO = /^\/registro\/sincronizacion-/;
+  const memoria = y => JSON.parse(y.mundo.archivos.get('/memoria/memoria.json').texto);
+  const resultado = y => y.page.locator('#sinc-res').innerText();
+  const diag = async y => { await pestana(y.page, 'Diagnóstico'); return y.page.locator('#diag').inputValue(); };
+  const ponXml = (y, extra, fecha) => y.mundo.pon('/rekordbox.xml', D.xml(extra), fecha);
+  const sinPaper = D.arbol.ns.House.filter(k => k !== 'paper'), conPaper = D.arbol.ns.Techno.concat(['paper']);
+  const PAPER = D.cat.paper.uri;
+
+  // ---------- Primera sincronización: todo lo que se añadiría; queda apuntado en el registro de A ----------
+  P = D.copiaBiblio();
+  const house = pl(P, 'NS - House'), techno = pl(P, 'NS - Techno'), ogAll = pl(P, 'OG - All');
+  x = await nuevo({ playlists: P });
+  await conectaTodo(x);
+  await simula(x.page);
+  dg = await diag(x);
+  es(/Registro de A: \d+ apuntes activos \(\d+ en total\); arranque [^\n]*?: 0 sincronizaciones de A leídas de 0 archivos, 0 apuntes/.test(dg) && /Quitar lo movido en rekordbox: nada/.test(dg),
+    'sin sincronizaciones anteriores, el arranque del registro de A no encuentra nada, y no se propone quitar nada: ' + (dg.match(/Registro de A[^\n]*\n(Quitar[^\n]*)?/) || [''])[0]);
+  await pestana(x.page, 'rekordbox a Spotify');
+  await prepara(x);
+  es(await x.page.locator('#sinc-conf .plan-quita').count() === 0 && /^Marca las playlists en las que quieres que se añadan canciones/.test(await x.page.locator('#sinc-conf .confirma-tit').innerText()), 'sin nada que quitar, la pantalla de confirmar es la de siempre');
+  await boton(x.page, 'Marcar todas').click();
+  await confirma(x);
+  es(/completa: añadidas \d+ canciones en \d+ playlists/.test(await resultado(x)) && uris(house).indexOf(PAPER) >= 0, 'la primera sincronización añade lo de siempre (y «Paper Lanterns» entra en «NS - House»)');
+  m = memoria(x);
+  es(!!m.ra && !!m.ra[house.id + '|' + PAPER] && !m.ra[house.id + '|' + PAPER].q && m.ra[house.id + '|' + PAPER].o === 'sinc', 'lo añadido y comprobado queda apuntado en el registro de A (memoria común)');
+  es(!!m.ra[house.id + '|' + D.cat.glass.uri] && m.ra[house.id + '|' + D.cat.glass.uri].o === 'sim', 'y lo que ya estaba en su playlist (lo vio la simulación) también');
+  es(!Object.keys(m.ra).some(k => k.indexOf(pl(P, 'Sound All').id) === 0) && !Object.keys(m.ra).some(k => /\|spotify:track:/.test(k) && m.ra[k].p === pl(P, 'VARIOS - Otra').id), 'el registro de A no apunta nada de las playlists de Soundeo ni de las de fuera del mapa');
+
+  // ---------- Tiger mueve en rekordbox «Paper Lanterns» de «House» a «Techno» ----------
+  ponXml(x, { ns: { House: sinPaper, Techno: conPaper } }, '2026-12-18T10:00:00Z');
+  await simula(x.page);
+  await pestana(x.page, 'Inicio');
+  t = await x.page.locator('section.tarjeta', { hasText: 'rekordbox → Spotify' }).innerText();
+  es(/−1 por quitar/.test(t) && /\+1 por añadir/.test(t), 'la tarjeta de A dice que hay 1 por añadir (a «Techno») y 1 por quitar (de «House»): ' + t.replace(/\n/g, ' ').slice(0, 120));
+  dg = await diag(x);
+  es(/Quitar lo movido en rekordbox: \n  NS\/House: quitar 1 \(1 aún no están en su playlist nueva\)/.test(dg), 'el diagnóstico dice cuántas se propone quitar de cada playlist y cuántas aún no están en la nueva');
+  await pestana(x.page, 'rekordbox a Spotify');
+  await prepara(x);
+  t = await filaA(x, 'NS - House').innerText();
+  es(/Nada que añadir\. Se propone quitar 1 \(las has movido en rekordbox\): tiene su casilla, aquí abajo\./.test(t) && await filaA(x, 'NS - House').locator('> input.marca').count() === 0, 'en «NS - House» no hay nada que añadir (sin casilla de añadir) y se propone quitar 1: ' + t.replace(/\n/g, ' ').slice(0, 160));
+  es(/Quitar de NS - House: Nora Vex — Paper Lanterns/.test(t) && /Por qué: en rekordbox la has movido de «House» a «Techno» \(tu archivo: Nora Vex — Paper Lanterns \(Extended Mix\)\)\./.test(t) &&
+    /Todavía no está en «NS - Techno»: solo saldrá de aquí si en esta misma sincronización se añade allí \(marca también esa playlist\)\./.test(t), 'cada canción que se propone quitar dice qué es, de dónde sale, por qué y qué tiene que pasar antes');
+  es(await x.page.locator('#sinc-conf input.marca:checked').count() === 0 && /Marca lo que quieres que se haga en tus playlists «NS -» y «OG -»/.test(await x.page.locator('#sinc-conf .confirma-tit').innerText()), 'nada viene marcado');
+  t = await filaA(x, 'NS - Techno').innerText();
+  es(/Se añadirían 1( \(1 con aviso\))?\./.test(t), 'y en «NS - Techno» se añadiría 1: ' + t.replace(/\n/g, ' ').slice(0, 160));
+  // Sin la confirmación, ningún DELETE sale, ni siquiera a la playlist y canción exactas que se ven en pantalla.
+  const nW = x.mundo.escrituras.length;
+  for (const it of [['DELETE', '/playlists/' + house.id + '/items', { cuerpo: { items: [{ uri: PAPER }] } }], ['DELETE', '/playlists/' + ogAll.id + '/items', { cuerpo: { items: [{ uri: D.cat.tondo.uri }] } }]]) {
+    es(/^Bloqueado/.test(await intenta(x.page, it)), 'sin confirmar, un DELETE a una «NS -»/«OG -» no sale (' + it[1].split('/')[2].slice(0, 6) + '…)');
+  }
+  es(x.mundo.escrituras.length === nW, 'y no ha salido nada');
+
+  // ---------- Solo se marca quitar (no añadir a «Techno»): no sale de «House» ----------
+  await filaA(x, 'NS - House').locator('.plan-quita input.marca').click();
+  es(/Marcado: añadir 0 canciones y quitar 1, en 1 playlist\./.test(await totalA(x)) && /^Confirmar: añadir 0 y quitar 1$/.test(await botonConf(x).innerText()), 'al marcar la quita, el total y el botón dicen exactamente qué va a pasar');
+  ev0 = x.mundo.eventos.length;
+  await confirma(x);
+  ev = x.mundo.eventos.slice(ev0).filter(e => /^sp /.test(e));
+  es(x.mundo.escrituras.length === nW && uris(house).indexOf(PAPER) >= 0 && ev.every(e => /^sp GET/.test(e)), 'si la canción todavía no está en su playlist nueva, no sale de la vieja: no se envía nada (' + ev.length + ' lecturas)');
+  t = await resultado(x);
+  es(/«NS - House»: añadidas 0 y quitadas 0 de 1 \(1 no se ha quitado porque todavía no está en su playlist nueva\)/.test(t) && /añadidas 0 y quitadas 0 \(1 sin quitar: todavía no está en su playlist nueva\) en 1 playlist/.test(t), 'y el resultado lo dice: ' + t.replace(/\n/g, ' ').slice(0, 200));
+  j = JSON.parse(archivos(x, REGISTRO).pop().texto);
+  es(/añadir, y quitar lo movido/.test(j.tipo) && j.playlists[0].quitadas.length === 0 && j.playlists[0].sin_quitar_porque_aun_no_esta_en_su_playlist_nueva.map(c => c.uri).join() === PAPER, 'el registro en Dropbox también');
+
+  // ---------- «Marcar todas»: añadir a «Techno» y quitar de «House», en ese orden ----------
+  await simula(x.page);
+  await prepara(x);
+  await boton(x.page, 'Marcar todas').click();
+  es(await x.page.locator('#sinc-conf .plan-quita input.marca:checked').count() === 1 && /Marcado: añadir 1 canción y quitar 1, en 2 playlists\./.test(await totalA(x)) && /^Confirmar: añadir 1 y quitar 1$/.test(await botonConf(x).innerText()) &&
+    await boton(x.page, 'Marcar todas').isDisabled(), '«Marcar todas» marca añadir y quitar');
+  await boton(x.page, 'Desmarcar todas').click();
+  es(await x.page.locator('#sinc-conf input.marca:checked').count() === 0 && /Ninguna playlist marcada/.test(await totalA(x)), '«Desmarcar todas» lo quita todo');
+  await boton(x.page, 'Marcar todas').click();
+  ev0 = x.mundo.eventos.length;
+  const nW2 = x.mundo.escrituras.length;
+  await confirma(x);
+  ev = x.mundo.eventos.slice(ev0).filter(e => /^sp /.test(e));
+  es(ev.join(' | ') === ['sp GET ' + rutaDe(house), 'sp GET ' + rutaDe(techno), 'sp POST ' + rutaDe(techno), 'sp GET ' + rutaDe(techno), 'sp GET ' + rutaDe(house), 'sp DELETE ' + rutaDe(house), 'sp GET ' + rutaDe(house)].join(' | '),
+    'al confirmar: relee las dos, añade a «Techno» y lo comprueba, y solo después relee «House», quita y lo comprueba (' + ev.join(' | ').split(house.id).join('<house>').split(techno.id).join('<techno>') + ')');
+  w = x.mundo.escrituras.slice(nW2);
+  es(w.length === 2 && w[0].metodo === 'POST' && w[0].cuerpo === JSON.stringify({ uris: [PAPER] }) && w[1].metodo === 'DELETE' && w[1].ruta === rutaDe(house) && w[1].q === '' && w[1].cuerpo === JSON.stringify({ items: [{ uri: PAPER }] }),
+    'sale exactamente un POST a «Techno» y un DELETE de esa canción a «House», y nada más');
+  es(uris(house).indexOf(PAPER) < 0 && uris(techno).indexOf(PAPER) >= 0 && uris(ogAll).join() === [D.cat.tondo.uri, D.cat.silenceRadio.uri].concat(uris(ogAll).slice(2)).join(), 'en Spotify «Paper Lanterns» pasa de «NS - House» a «NS - Techno» y lo demás no cambia');
+  t = await resultado(x);
+  es(/completa: añadidas 1 y quitadas 1 en 2 playlists, comprobado releyendo cada playlist\./.test(t) && /«NS - House»: añadidas 0 y quitadas 1 de 1 \(\d+ antes, \d+ ahora\)\. Comprobado releyendo la playlist\./.test(t), 'el resultado lo dice: ' + t.replace(/\n/g, ' ').slice(0, 160));
+  j = JSON.parse(archivos(x, ANTES).pop().texto);
+  const jh = j.playlists.find(p => p.id === house.id);
+  es(!!jh && jh.canciones.some(c => c.uri === PAPER) && jh.se_van_a_quitar.length === 1 && jh.se_van_a_quitar[0].uri === PAPER && /movido de «House» a «Techno»/.test(jh.se_van_a_quitar[0].motivo) && jh.se_van_a_quitar[0].tiene_que_estar_antes_en.join() === 'NS - Techno',
+    'la copia previa lleva «House» tal como estaba y lo que se iba a quitar, con su motivo (para deshacerlo)');
+  j = JSON.parse(archivos(x, REGISTRO).pop().texto);
+  const jr = j.playlists.find(p => p.id === house.id);
+  es(!!jr && jr.quitadas.length === 1 && jr.quitadas[0].uri === PAPER && /Paper Lanterns/.test(jr.quitadas[0].rekordbox) && jr.pedidas_quitar_que_siguen_al_releer.length === 0, 'el registro en Dropbox dice lo quitado, canción a canción');
+  m = memoria(x);
+  es(m.ra[house.id + '|' + PAPER].q === true && !!m.ra[techno.id + '|' + PAPER] && !m.ra[techno.id + '|' + PAPER].q, 'en el registro de A, la de «House» deja de valer y la de «Techno» queda apuntada');
+  dg = await diag(x);
+  es(/NS - House \([^)]*\): ok; pedidas 0; antes \d+; después \d+; añadidas 0; quitar 1; quitadas 1/.test(dg) && /lote 1 \(quitar\): 1; enviado: sí, una vez; respuesta: 200;/.test(dg), 'el diagnóstico lleva la quita, con su lote');
+  await simula(x.page);
+  dg = await diag(x);
+  es(/Quitar lo movido en rekordbox: nada/.test(dg), 'al comprobar otra vez, ya no hay nada que quitar');
+
+  // ---------- Lo que no se propone nunca ----------
+  // (1) una canción puesta a mano en «NS - House» cuya canción de rekordbox está en «Techno»
+  house.pistas.push({ added_at: '2026-12-01T10:00:00Z', t: D.cat.busExt }); house.snapshot_id += 'm';
+  // (2) una borrada de rekordbox («Cobalt Avenue»: estaba en «House» y en «ALL» de Old Gems)
+  // (3) una movida a una playlist sin pareja en Spotify («Mill Life Extra», de «House» a «Chill»)
+  ponXml(x, { ns: { House: sinPaper.filter(k => k !== 'cobalt' && k !== 'extra'), Techno: conPaper, Chill: ['glass', 'extra'] }, og: { ALL: ['signal', 'tondo', 'silence'] } }, '2026-12-18T11:00:00Z');
+  await simula(x.page, 'Comprobar releyendo Spotify');
+  dg = await diag(x);
+  es(/Quitar lo movido en rekordbox: \n  NS\/House: quitar 0; movidas a una playlist sin pareja en Spotify \(no se proponen\) 1( \[[^\]]*\])?\n/.test(dg) && !/OG\/ALL: quitar [1-9]/.test(dg),
+    'no se propone: lo puesto a mano en Spotify, lo borrado de rekordbox ni lo movido a una playlist sin pareja (que se cuenta aparte): ' + (dg.match(/Quitar lo movido[^]*?\n(?=[A-Z])/) || [''])[0].replace(/\n/g, ' / '));
+  es(uris(house).indexOf(D.cat.busExt.uri) >= 0 && uris(house).indexOf(D.cat.cobaltExt.uri) >= 0, 'y todo eso sigue en «NS - House»');
+  await x.ctx.close();
+
+  // ---------- Si «House» cambia en Spotify entre añadir y quitar, no se quita nada de ella ----------
+  P = D.copiaBiblio();
+  const h2 = pl(P, 'NS - House'), t2 = pl(P, 'NS - Techno');
+  x = await nuevo({ playlists: P });
+  await conectaTodo(x);
+  await simula(x.page);
+  await prepara(x);
+  await boton(x.page, 'Marcar todas').click();
+  await confirma(x);
+  ponXml(x, { ns: { House: sinPaper, Techno: conPaper } }, '2026-12-18T10:00:00Z');
+  await simula(x.page);
+  await prepara(x);
+  await boton(x.page, 'Marcar todas').click();
+  x.mundo.opc.trasAnadir = (mundo, pw) => { if (pw.id === t2.id) { h2.pistas.push({ added_at: '2026-12-18T10:30:00Z', t: D.cat.lady }); h2.snapshot_id += 'x'; } };
+  const nW3 = x.mundo.escrituras.length;
+  await confirma(x);
+  x.mundo.opc.trasAnadir = null;
+  w = x.mundo.escrituras.slice(nW3);
+  es(w.length === 1 && w[0].metodo === 'POST' && uris(h2).indexOf(PAPER) >= 0, 'si «House» ha cambiado después de añadir (alguien puso otra canción), no se quita nada de ella');
+  t = await resultado(x);
+  es(/no se ha quitado nada: al releerla justo antes de quitar ya no estaba como quedó tras añadir/.test(t), 'y se dice: ' + t.replace(/\n/g, ' ').slice(0, 220));
+  await x.ctx.close();
+
+  // ---------- El arranque: sin registro de A (p. ej. lo borró una pestaña con una versión anterior), se rehace con los registros de Dropbox ----------
+  P = D.copiaBiblio();
+  const h3 = pl(P, 'NS - House');
+  x = await nuevo({ playlists: P });
+  await conectaTodo(x);
+  await simula(x.page);
+  await prepara(x);
+  await boton(x.page, 'Marcar todas').click();
+  await confirma(x);
+  // (en la pestaña abierta también, para que al guardar la memoria no lo vuelva a poner)
+  await x.page.evaluate(() => { window.SS.estado.mem.ra = {}; });
+  m = memoria(x);
+  delete m.ra;
+  x.mundo.pon('/memoria/memoria.json', JSON.stringify(m));
+  // y la canción se mueve en rekordbox antes de volver a abrir la app: la simulación ya no la ve en «House»
+  ponXml(x, { ns: { House: sinPaper, Techno: conPaper } }, '2026-12-18T10:00:00Z');
+  await x.page.reload();
+  await x.page.waitForFunction(() => !!window.SS.estado.xml && !!window.SS.estado.memLista && !window.SS.estado.tarea, null, { timeout: 20000 });
+  await simula(x.page);
+  dg = await diag(x);
+  es(/arranque [^\n]*?: 1 sincronizaciones de A leídas de 1 archivos, \d+ apuntes/.test(dg) && /NS\/House: quitar 1/.test(dg), 'sin registro de A, el arranque lee las sincronizaciones anteriores en Dropbox y la canción movida se propone quitar igual: ' + (dg.match(/Registro de A[^]*?\n(?=Dudosas)/) || [''])[0].replace(/\n/g, ' / '));
+  for (let i = 0; i < 25 && !(memoria(x).ra && memoria(x).ra[h3.id + '|' + PAPER]); i++) await x.page.waitForTimeout(200); // la memoria se guarda poco después
+  es(!!memoria(x).ra && !!memoria(x).ra[h3.id + '|' + PAPER] && memoria(x).ra[h3.id + '|' + PAPER].o === 'registro', 'y queda apuntada en la memoria común como sacada del registro');
+  es(x.consola.length === 0, 'sin errores en la consola' + (x.consola.length ? ': ' + x.consola.slice(0, 3).join(' | ') : ''));
+  await x.ctx.close();
+}
+
 async function casosPantalla() {
   console.log('Pantalla (v0.7.0)');
   const IPHONE = Object.assign({}, devices['iPhone 14'], { defaultBrowserType: undefined });
@@ -2873,7 +3055,7 @@ async function casosPantalla() {
   try {
     // SOLO=escritura pasa solo las pruebas de la sincronización (unos minutos menos); SOLO=tope, las del tope de
     // búsquedas; SOLO=soundeo, las del lector y la simulación de B; SOLO=sincb, las de sincronizar B (con las de ordenar);
-    // SOLO=orden, solo las de ordenar las tres de Soundeo (v0.7.1); SOLO=estrella, las de «Quitar ★»; sin SOLO se pasa todo.
+    // SOLO=orden, solo las de ordenar las tres de Soundeo (v0.7.1); SOLO=estrella, las de «Quitar ★»; SOLO=quitaa, las de quitar de NS/OG lo movido en rekordbox (v0.8.0); sin SOLO se pasa todo.
     const SOLO = process.env.SOLO || '';
     // SOLO=flujo pasa solo los tres flujos completos; SOLO=casos, los casos sueltos; SOLO=pantalla, los de la pantalla (v0.7.0).
     if (!SOLO || SOLO === 'flujo') {
@@ -2888,6 +3070,7 @@ async function casosPantalla() {
     if (SOLO === 'orden') await casosSincB(true);
     if (!SOLO || SOLO === 'estrella') await casosEstrella();
     if (!SOLO || SOLO === 'escritura') await casosSinc();
+    if (!SOLO || SOLO === 'quitaa') await casosQuitaA();
     if (!SOLO || SOLO === 'pantalla') await casosPantalla();
   } catch (e) { mal++; console.log('  ERROR en las pruebas: ' + (e.stack || e)); }
   await navegador.close();

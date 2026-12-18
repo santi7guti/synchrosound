@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.7.2';
+  const VERSION = '0.8.0';
   const C = window.SSCore;
 
   const CFG = {
@@ -2757,7 +2757,7 @@
     return [
       esc
         ? [h('p', null, 'En este dispositivo Spotify ha concedido permiso para modificar playlists. Desde ese momento ya no es Spotify quien impide un cambio en tus playlists: es el código de esta página.'),
-          h('p', null, 'Esta versión solo deja salir tres cosas, las tres después de guardar una copia en Dropbox y solo con lo que tú marcas y confirmas: (1) añadir canciones al final de tus playlists «NS - …» y «OG - …» del mapa (botón A), y en su sitio (lo nuevo, arriba) en «Sound All», «Sound Down» y «Sound Try» (botón B); (2) quitar canciones de esas tres de Soundeo, y solo las que la app tiene apuntadas como pareja de un favorito tuyo (las que añadió ella y las que ya estaban y emparejó); (3) ordenar esas tres: la misma lista de canciones en otro orden, ni una más ni una menos. De una «NS -», de una «OG -» o de cualquier otra playlist no puede quitar nada ni cambiar el orden. Cualquier otra cosa (otra playlist, reemplazar unas canciones por otras, crear) se corta antes de salir.'),
+          h('p', null, 'Esta versión solo deja salir tres cosas, las tres después de guardar una copia en Dropbox y solo con lo que tú marcas y confirmas: (1) añadir canciones al final de tus playlists «NS - …» y «OG - …» del mapa (botón A), y en su sitio (lo nuevo, arriba) en «Sound All», «Sound Down» y «Sound Try» (botón B); (2) quitar canciones de esas tres de Soundeo, y solo las que la app tiene apuntadas como pareja de un favorito tuyo (las que añadió ella y las que ya estaban y emparejó); y de tus «NS - …» y «OG - …» del mapa, solo las que has movido en rekordbox a otra playlist de New School u Old Gems, solo si la app las tiene apuntadas como puestas ahí por rekordbox y solo cuando ya están en su playlist nueva; (3) ordenar esas tres de Soundeo: la misma lista de canciones en otro orden, ni una más ni una menos. De cualquier otra playlist no puede quitar nada, y ninguna otra la puede ordenar. Cualquier otra cosa (otra playlist, reemplazar unas canciones por otras, crear) se corta antes de salir.'),
           h('p', null, 'Tus likes no se pueden tocar: ese permiso (user-library-modify) no se pide, así que ahí sigue mandando Spotify.')]
         : h('p', null, 'En este dispositivo la app no puede cambiar nada en tu Spotify. Lo garantiza Spotify, no solo el código: aquí solo tiene permisos de lectura, así que Spotify rechaza cualquier intento de añadir, quitar o crear.'),
       h('p', null, 'Permisos pedidos: ' + PERMISOS_SPOTIFY.join(', ') + '.'),

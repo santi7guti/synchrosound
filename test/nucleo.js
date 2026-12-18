@@ -468,6 +468,75 @@ es(C.FRESCA_ESCR === 15000 && C.MAX_LOTE === 100 && C.URI_CANCION.test(U(1)) && 
   no(x => { x.cuerpo = { items: [{ uri: U(2) }, { uri: U(1) }] }; }, /cuerpo/, 'y en su orden');
   no(x => { x.cuerpo = { items: [{ uri: U(1), positions: [0] }, { uri: U(2) }] }; }, /cuerpo/, 'sin posiciones');
   no(x => { x.cuerpo = { items: [{ uri: U(1) }, { uri: U(2) }], snapshot_id: 'x' }; }, /cuerpo/, 'sin nada más en el cuerpo');
+
+  // ---- v0.8.0: la puerta de quitar en una sincronización del botón A (permiso.b === false): solo de una «NS -»/«OG -» del mapa ----
+  const pideA = cambio => pide(x => {
+    x.permiso.b = false; x.playlist = { nombre: 'NS - Groove', propia: true }; x.enMapa = 1; x.papel = undefined; x.papeles = 0;
+    if (cambio) cambio(x);
+  });
+  x = pideA(); g = C.puertaQuita(x);
+  es(!g.no && g.quita === true && g.uris.join() === [U(1), U(2)].join() && x.permiso.lotesQ === 1, 'A (v0.8.0): quitar lo confirmado de una «NS -» del mapa sale, y gasta el permiso');
+  es(/ya se envió/.test(C.puertaQuita(Object.assign(pideA(), { permiso: x.permiso })).no), 'A: la misma petición, repetida, ya no sale');
+  es(!C.puertaQuita(pideA(x => { x.playlist = { nombre: 'OG - All', propia: true }; })).no, 'A: y de una «OG -» del mapa también');
+  const noA = (cambio, re, texto) => { const r = C.puertaQuita(pideA(cambio)); es(!!r.no && re.test(r.no) && !r.ruta, 'A: ' + texto + ' (' + r.no + ')'); };
+  noA(x => { x.playlist = { nombre: 'Sound All', propia: true }; x.papel = 'all'; x.papeles = 1; }, /no empieza por/, 'en una sincronización de A no se quita de una playlist de Soundeo');
+  noA(x => { x.playlist = { nombre: 'Mis favoritas', propia: true }; }, /no empieza por/, 'ni de cualquier otra playlist');
+  noA(x => { x.playlist = { nombre: 'NS - Groove', propia: false }; }, /no es tuya/, 'ni de una «NS -» que no es suya');
+  noA(x => { x.playlist = null; }, /no está en lo leído/, 'ni de una que no se ha leído');
+  noA(x => { x.enMapa = 0; }, /no está en el mapa/, 'ni de una «NS -» que no está en el mapa');
+  noA(x => { x.enMapa = 2; }, /hay 2 playlists/, 'ni de una que es pareja de dos playlists de rekordbox');
+  noA(x => { x.enMapa = undefined; }, /no está en el mapa/, 'ni si no se sabe cuántas la tienen de pareja');
+  noA(x => { x.enfria = 'espera'; }, /espera/, 'ni si está en cuarentena');
+  noA(x => { x.leida = ahora - 60000; }, /releído/, 'ni sin relectura reciente');
+  noA(x => { x.permiso.quita = new Map(); }, /nada confirmado para quitar/, 'ni de una playlist sin nada confirmado para quitar');
+  noA(x => { x.pase.uris = [U(1), U(9)]; x.cuerpo = { items: [{ uri: U(1) }, { uri: U(9) }] }; }, /no está confirmado para quitar/, 'ni una canción no confirmada');
+  noA(x => { x.metodo = 'POST'; }, /no es una petición de quitar/, 'un POST no pasa por la puerta de quitar');
+  // con un permiso de B, de una «NS -» no sale nada (lo de siempre); y sin permiso tampoco
+  noA(x => { x.permiso.b = true; }, /no es ninguna de las tres|no se llama/, 'con un permiso de B, de una «NS -» no se quita (se mira como una de Soundeo)');
+  noA(x => { x.permiso = null; }, /no es ninguna de las tres|confirmada en curso/, 'sin permiso no sale');
+  es(C.puerta({ metodo: 'DELETE', ruta: '/playlists/' + ID(1) + '/items', cuerpo: { items: [{ uri: U(1) }] }, pase: { id: ID(1), uris: [U(1)] }, permiso: pideA().permiso, ahora, leida: ahora - 1000, concedido: true, destino: () => '' }).no === 'solo se permite añadir (POST)',
+    'A: la puerta de añadir sigue sin dejar pasar ningún DELETE');
+
+  // ---- v0.8.0: qué se propone quitar en A (C.aQuita) ----
+  {
+    const P1 = ID(11), P2 = ID(12), P3 = ID(13), G = 'NS/Groove', GM = 'NS/Groove - -', CH = 'NS/Chill House', OA = 'OG/ALL';
+    const base = cambio => {
+      const o = { filas: [{ clave: G, id: P1, antes: [U(1), U(2), U(3)], quiere: [U(2)] }, { clave: GM, id: P2, antes: [U(4)], quiere: [U(4), U(1)] }, { clave: CH, id: P3, antes: [], quiere: [] }],
+        reg: { [P1 + '|' + U(1)]: { t: 1, p: P1, u: U(1) }, [P1 + '|' + U(2)]: { t: 1 }, [P1 + '|' + U(3)]: { t: 1 } },
+        donde: { k1: [GM], k2: [G], k3: [] }, duenos: { [U(1)]: ['k1'], [U(2)]: ['k2'], [U(3)]: ['k3'] }, spDe: { [G]: P1, [GM]: P2, [CH]: P3 } };
+      if (cambio) cambio(o);
+      return C.aQuita(o);
+    };
+    let r = base();
+    es(r[G].quitar.length === 1 && r[G].quitar[0].uri === U(1) && r[G].quitar[0].a.join() === GM && r[G].quitar[0].dest.join() === P2 && r[G].quitar[0].claves.join() === 'k1' && !r[GM].quitar.length && !r[CH].quitar.length,
+      'aQuita: una canción movida en rekordbox de «Groove» a «Groove - -» se propone quitar de la pareja de «Groove», y dice adónde ha ido');
+    es(!r[G].quitar.some(q => q.uri === U(2)), 'aQuita: lo que quiere una canción que sigue en esa playlist no se propone');
+    es(!r[G].quitar.some(q => q.uri === U(3)), 'aQuita: una borrada de rekordbox (o sacada de New School y Old Gems) no se propone');
+    es(!base(o => { delete o.reg[P1 + '|' + U(1)]; })[G].quitar.length, 'aQuita: si el registro no dice que estaba ahí por rekordbox (la pusiste tú a mano), no se propone');
+    es(!base(o => { o.reg[P1 + '|' + U(1)] = { t: 2, q: true }; })[G].quitar.length, 'aQuita: un apunte que ya no vale no cuenta');
+    es(!base(o => { o.reg[P1 + '|' + U(1)] = 'x'; })[G].quitar.length, 'aQuita: un apunte con mala forma no cuenta');
+    es(!base(o => { o.filas[0].quiere.push(U(1)); })[G].quitar.length, 'aQuita: si otra canción de las que siguen en «Groove» tiene esa misma pareja, no se propone');
+    es(!base(o => { o.donde.k1 = [GM, G]; })[G].quitar.length, 'aQuita: si sigue en «Groove» (además de en otra), no se propone');
+    es(!base(o => { o.filas[0].antes = [U(2), U(3)]; })[G].quitar.length, 'aQuita: si ya no está en la playlist de Spotify, no hay nada que quitar');
+    r = base(o => { delete o.spDe[GM]; });
+    es(!r[G].quitar.length && r[G].sinPareja.join() === U(1), 'aQuita: si la playlist nueva no tiene pareja en Spotify, no se propone (y se cuenta aparte)');
+    r = base(o => { o.spDe[GM] = P1; });
+    es(!r[G].quitar.length && r[G].sinPareja.length === 1, 'aQuita: si la nueva tiene de pareja la misma playlist de Spotify, no se propone');
+    r = base(o => { o.donde.k1 = [GM, OA]; o.spDe[OA] = ID(14); });
+    es(r[G].quitar.length === 1 && r[G].quitar[0].a.join() === [GM, OA].join() && r[G].quitar[0].dest.join() === [P2, ID(14)].join(), 'aQuita: movida a dos playlists: tiene que estar en las dos');
+    r = base(o => { o.duenos[U(1)] = ['k3', 'k1']; });
+    es(r[G].quitar.length === 1 && r[G].quitar[0].claves.join() === 'k1', 'aQuita: de dos canciones de rekordbox con la misma pareja, cuenta la que se ha movido (la borrada no)');
+    r = base(o => { o.duenos[U(1)] = ['k1', 'k2']; });
+    es(!r[G].quitar.length, 'aQuita: si una de sus canciones de rekordbox sigue en «Groove», no se propone');
+    r = base(o => { o.filas[0].antes = [U(1), U(1), U(2)]; });
+    es(r[G].quitar.length === 1, 'aQuita: una canción repetida en la playlist se propone una vez (salen todas sus copias)');
+    r = base(o => { o.filas[0].antes = ['spotify:local:a:b:c:1', U(1)]; o.reg[P1 + '|spotify:local:a:b:c:1'] = { t: 1 }; o.duenos['spotify:local:a:b:c:1'] = ['k1']; });
+    es(r[G].quitar.length === 1 && r[G].quitar[0].uri === U(1), 'aQuita: lo que no es una canción de Spotify no se propone');
+    es(!base(o => { o.filas[0].id = null; })[G].quitar.length, 'aQuita: una playlist sin pareja (o que no se puede usar) no propone nada');
+    r = C.aQuita({ filas: [{ clave: '__proto__', id: P1, antes: [U(1)], quiere: [] }], reg: JSON.parse('{"__proto__": {"t": 1}}'), donde: JSON.parse('{"__proto__": ["x"]}'), duenos: {}, spDe: {} });
+    es(r && Object.prototype.hasOwnProperty.call(r, '__proto__') ? !r['__proto__'].quitar.length : true, 'aQuita: claves raras no rompen nada');
+    es(JSON.stringify(C.aQuita({})) === '{}' && JSON.stringify(C.aQuita(null)) === '{}', 'aQuita: sin datos, nada');
+  }
   no(x => { x.cuerpo = { tracks: [{ uri: U(1) }, { uri: U(2) }] }; }, /cuerpo/, 'con el formato antiguo (tracks) no sale');
   no(x => { x.cuerpo = { uris: [U(1), U(2)] }; }, /cuerpo/, 'con el cuerpo de añadir no sale');
   // la puerta de añadir sigue sin dejar pasar un DELETE, con cualquier pase

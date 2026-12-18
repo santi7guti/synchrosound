@@ -293,6 +293,8 @@ class Mundo {
           if (esc && esc.cuelga) return new Promise(() => {});
           if (esc && esc.espera) await new Promise(r => setTimeout(r, esc.espera));
           if (esc && esc.sinCuerpo) return ruta.fulfill({ status: 201, headers: CORS_SP, body: '' });
+          // trasAnadir (v0.8.0): algo que pasa en Spotify justo después de un POST aceptado (p. ej. otra playlist cambia a mano).
+          if (typeof this.opc.trasAnadir === 'function') this.opc.trasAnadir(this, pw);
           return json({ snapshot_id: pw.snapshot_id }, 201);
         }
         if (esc.llega) {
