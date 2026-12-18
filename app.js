@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.7.1';
+  const VERSION = '0.7.2';
   const C = window.SSCore;
 
   const CFG = {
@@ -2950,10 +2950,11 @@
         boton('Cancelar', () => cancela(false), 'sec')));
   }
   /* La pantalla de confirmación de B. Añadir se marca por playlist; quitar, canción a canción, cada una con su
-     motivo. Nada viene marcado. Lo que se ve aquí es lo que sale: al confirmar se vuelve a comprobar que coincide
+     motivo. Nada viene marcado. «Marcar todas» (v0.7.2, lo pidió Tiger) marca de una vez todas las casillas de añadir
+     y de quitar; ordenar no, que va aparte. Lo que se ve aquí es lo que sale: al confirmar se vuelve a comprobar que coincide
      con la simulación, y las puertas de Spotify no dejan pasar nada que no esté marcado. */
   function pantallaConfirmaB(plan, no) {
-    const sim = S.simB, marc = marcadasB(plan), libres = plan.filas.filter(f => !f.bloqueo && f.uris.length);
+    const sim = S.simB, marc = marcadasB(plan), libres = plan.filas.filter(f => !f.bloqueo && f.uris.length), conQ = plan.filas.filter(f => !f.bloqueo && f.lineasQ.length);
     const nAdd = marc.reduce((n, f) => n + f.uris.length, 0), nQ = marc.reduce((n, f) => n + f.quita.length, 0), nO = marc.filter(f => f.ordena).length, g = gastoDe(marc, sim);
     const pon = (o, k, v) => { if (v) o[k] = true; else delete o[k]; };
     // Si de golpe «ya no son favoritas» muchas de las que la app tiene apuntadas, lo más probable es una lectura corta de Soundeo.
@@ -3008,7 +3009,8 @@
                 }))]));
       })),
       h('div', { class: 'acciones' },
-        boton('Marcar añadir en todas', () => { libres.forEach(f => { plan.marcadas[f.clave] = true; }); pinta(); }, 'mini sec', !libres.length || libres.every(f => plan.marcadas[f.clave] === true)),
+        boton('Marcar todas', () => { libres.forEach(f => { plan.marcadas[f.clave] = true; }); conQ.forEach(f => f.lineasQ.forEach(l => { plan.quitar[claveQ(f, l.uri)] = true; })); pinta(); }, 'mini sec',
+          (!libres.length && !conQ.length) || (libres.every(f => plan.marcadas[f.clave] === true) && conQ.every(f => f.lineasQ.every(l => plan.quitar[claveQ(f, l.uri)] === true)))),
         boton('Desmarcar todo', () => { plan.marcadas = {}; plan.quitar = {}; plan.ordenar = {}; pinta(); }, 'mini sec', !marc.length)),
       h('div', { class: 'fila-titulo', id: 'sincb-total' }, marc.length
         ? 'Marcado: añadir ' + canciones(nAdd) + (nO ? ', quitar ' + nQ + ' y ordenar ' + nPlaylists(nO) : ' y quitar ' + nQ) + ', en ' + nPlaylists(marc.length) + '. Gasta ' + g.escr + (g.escr === 1 ? ' escritura' : ' escrituras') + ' y unas ' + g.lect + ' lecturas de Spotify.'
