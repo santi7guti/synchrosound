@@ -384,7 +384,7 @@ async function flujoCompleto(titulo, ctxOpc, sufijo) {
   await page.locator('.candado').click();
   t = await page.locator('.candado-panel').innerText();
   es(/0 escrituras/.test(t) && t.indexOf(PEDIDOS.split(' ').join(', ')) >= 0, 'el panel del indicador enseña permisos y escrituras');
-  es(/solo deja salir tres cosas/.test(t) && /añadir canciones al final de tus playlists «NS - …» y «OG - …» del mapa/.test(t) && /De una «NS -», de una «OG -» o de cualquier otra playlist no puede quitar nada/.test(t) && /ya no es Spotify quien impide/.test(t) && /user-library-modify/.test(t), 'y dice qué es lo único que puede escribir, quién lo garantiza ahora y que los likes no se pueden tocar');
+  es(/solo deja salir tres cosas/.test(t) && /añadir canciones al final de tus playlists «NS - …» y «OG - …» del mapa/.test(t) && /y de tus «NS - …» y «OG - …» del mapa, solo las que has movido en rekordbox a otra playlist de New School u Old Gems/.test(t) && /De cualquier otra playlist no puede quitar nada, y ninguna otra la puede ordenar/.test(t) && /ya no es Spotify quien impide/.test(t) && /user-library-modify/.test(t), 'y dice qué es lo único que puede escribir, quién lo garantiza ahora y que los likes no se pueden tocar');
   es(/Peticiones a Spotify hoy: \d+ entre todos tus dispositivos/.test(t), 'y cuántas peticiones a Spotify se llevan hoy');
 
   // --- la puerta: aun con el permiso de escritura concedido, nada que no sea GET sale hacia Spotify ---
