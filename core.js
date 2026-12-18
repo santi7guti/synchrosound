@@ -750,8 +750,12 @@
        playlist, papel, papeles = lo que pide destinoSxMal; enfria = '' o por qué hay que esperar antes de tocarla.
      Solo sale DELETE /playlists/{id}/items a una playlist propia que se llame «Sound All», «Sound Down» o
      «Sound Try» y sea la del mapa, con entre 1 y 100 canciones sin repetir, todas confirmadas para quitar de esa
-     playlist y ninguna enviada ya, sin posiciones ni nada más en el cuerpo, y con la copia guardada. De una
-     playlist «NS - …» u «OG - …», o de cualquier otra, no sale nunca nada. */
+     playlist y ninguna enviada ya, sin posiciones ni nada más en el cuerpo, y con la copia guardada.
+     v0.8.0: el permiso dice de qué sincronización es. En una del botón B (permiso.b === true, o sin permiso) solo
+     vale una de las tres de Soundeo, como siempre. En una del botón A (permiso.b === false) solo vale una «NS - …» u
+     «OG - …» propia y pareja de una sola playlist de rekordbox en el mapa (destinoMal, la misma regla que para añadir;
+     x.enMapa = cuántas playlists de rekordbox la tienen de pareja). Así B no puede quitar de una NS/OG ni A de una de
+     Soundeo, y de cualquier otra playlist no sale nunca nada. */
   function porQueNoQuita(x) {
     const p = x.pase, per = x.permiso;
     if (x.metodo !== 'DELETE') return 'no es una petición de quitar (DELETE)';
@@ -759,7 +763,7 @@
     if (x.concedido !== true) return 'Spotify no ha concedido el permiso de escritura';
     const m = /^\/playlists\/([A-Za-z0-9]{22})\/items$/.exec(String(x.ruta));
     if (!m || m[1] !== p.id) return 'no es la llamada confirmada';
-    const mal = destinoSxMal(x.playlist || null, x.papel, x.papeles);
+    const mal = per && per.b === false ? destinoMal(x.playlist || null, x.enMapa) : destinoSxMal(x.playlist || null, x.papel, x.papeles);
     if (mal !== '') return mal;
     if (x.enfria !== '') return String(x.enfria || 'no se ha podido comprobar la playlist');
     if (!per || !(x.ahora < per.hasta)) return 'no hay ninguna sincronización confirmada en curso';
@@ -786,6 +790,47 @@
     uris.forEach(u => quedan.delete(u));
     x.permiso.lotesQ--;
     return { ruta: '/playlists/' + x.pase.id + '/items', uris, quita: true };
+  }
+  // ---------- botón A: quitar de una «NS -»/«OG -» lo que en rekordbox se ha movido a otra (v0.8.0) ----------
+  /* o = { filas:  [{clave, id, antes, quiere}]: por cada playlist de rekordbox del mapa, su pareja de Spotify (id), lo que
+                   tiene ahora en Spotify (antes, uris) y lo que quiere alguna canción que hoy está en esa playlist de
+                   rekordbox (quiere: la elegida, la que ya está, su pareja guardada, sus candidatas dudosas…);
+           reg:    {'idPlaylist|uri': {q}}: el registro «ra», qué canción de Spotify estaba en cada playlist por una canción
+                   de rekordbox (q = ya no vale);
+           donde:  {claveCancion: [claves de las playlists de rekordbox de New School y Old Gems donde está hoy]};
+           duenos: {uri: [claveCancion]}: de qué canciones de rekordbox es pareja cada canción de Spotify (sin «No es»);
+           spDe:   {claveRb: id}: la pareja de Spotify de cada playlist de rekordbox, solo si se puede escribir en ella }.
+     Devuelve {clave: {quitar: [{uri, claves, a, dest}], sinPareja: [uri]}}. Se propone quitar una canción de una playlist
+     solo si: está ahí ahora; el registro dice que estaba por rekordbox; ninguna canción que hoy está en esa playlist de
+     rekordbox la quiere; y su canción de rekordbox ya no está en ella pero sí en otra u otras de New School u Old Gems
+     («movida»): «a» son esas playlists de rekordbox y «dest» sus parejas de Spotify. Si alguna no tiene pareja, no se
+     propone («sinPareja»). Lo borrado de rekordbox, o sacado de New School y Old Gems, no se propone nunca. */
+  function aQuita(o) {
+    const out = {}, reg = (o && o.reg) || {}, donde = (o && o.donde) || {}, duenos = (o && o.duenos) || {}, spDe = (o && o.spDe) || {};
+    const tiene = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
+    const lugares = k => (tiene(donde, k) && Array.isArray(donde[k]) ? donde[k] : []);
+    for (const f of (o && o.filas) || []) {
+      const r = { quitar: [], sinPareja: [] };
+      out[f.clave] = r;
+      if (!f.id || !Array.isArray(f.antes)) continue;
+      const quiere = new Set(f.quiere || []), vistas = new Set();
+      for (const u of f.antes) {
+        if (typeof u !== 'string' || !URI_CANCION.test(u) || vistas.has(u)) continue;
+        vistas.add(u);
+        if (quiere.has(u)) continue;
+        const e = tiene(reg, f.id + '|' + u) ? reg[f.id + '|' + u] : null;
+        if (!e || typeof e !== 'object' || e.q) continue;
+        const claves = (tiene(duenos, u) && Array.isArray(duenos[u]) ? duenos[u] : []).filter(k => lugares(k).length > 0);
+        if (!claves.length) continue;                                     // borrada o sacada de New School y Old Gems: no se propone
+        if (claves.some(k => lugares(k).indexOf(f.clave) >= 0)) continue; // sigue en esta playlist de rekordbox
+        const a = [];
+        claves.forEach(k => lugares(k).forEach(c => { if (a.indexOf(c) < 0) a.push(c); }));
+        const dest = a.map(c => (tiene(spDe, c) && typeof spDe[c] === 'string' && spDe[c] ? spDe[c] : null));
+        if (dest.some(d => !d) || dest.indexOf(f.id) >= 0) { r.sinPareja.push(u); continue; }
+        r.quitar.push({ uri: u, claves: claves.slice().sort(), a, dest });
+      }
+    }
+    return out;
   }
   /* Ordenar una de las tres playlists de Soundeo (botón B, v0.7.1): PUT /playlists/{id}/items con {uris}, que en
      Spotify sustituye la lista entera por la que se manda. Por eso esta puerta solo deja pasar LA MISMA LISTA en otro
@@ -1005,7 +1050,7 @@
     MATCHER, norm, parecido, mmss, parseTitulo, descRb, descSp, minSp, claveCancion, puntua, elige, yaEsta, explica, cercanas, aspecto,
     consultas, consultaExtended, leeRekordbox, nombreDestino, propMapa, buscaPorNombre, sinRepartir,
     SX_VERSION, sxSuma, sxValida, sxMotivos, sxDescargadas, sxPista,
-    SX_PAPELES, SX_ORDEN, SX_MAX_QUITA, sxMarcaQuita, sxIdsDeMarca, destinoSxMal, porQueNoQuita, puertaQuita, sxDestino, sxPlan,
+    SX_PAPELES, SX_ORDEN, SX_MAX_QUITA, sxMarcaQuita, sxIdsDeMarca, destinoSxMal, porQueNoQuita, puertaQuita, sxDestino, sxPlan, aQuita,
     sxRango, sxOrdena, sxColoca, porQueNoOrdena, puertaOrden,
   };
 });
